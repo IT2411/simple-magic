@@ -19,8 +19,18 @@ export interface DestructibleWorldAdapter {
   orbit(center: THREE.Vector3, reach: number, radius: number, dt: number): void;
   puff(point: THREE.Vector3, radius: number, speed: number): void;
   markGround?(x: number, z: number, radius: number, kind: 'SCORCH' | 'FROST'): void;
-  igniteTrees?(center: Vec3, radius: number): void;
-  blastTrees?(center: Vec3, radius: number, power: number, ignite: boolean): void;
+  // Real Small Magic volumetric VFX & living meadow hooks!
+  igniteVolumetricFire?(x: number, z: number, radius: number, strength?: number): void;
+  quenchVolumetricFire?(x: number, z: number, radius: number): void;
+  fanVolumetricFire?(x: number, z: number, dx: number, dz: number, wide: number): void;
+  regrowMeadow?(x: number, z: number, radius: number): void;
+  frostRealTrees?(center: Vec3, radius: number): void;
+  fireVolumetricBeam?(origin: Vec3, target: Vec3, blueprint: SpellBlueprint): void;
+  triggerVolumetricBlast?(point: Vec3): void;
+  triggerVolumetricHole?(point: Vec3): void;
+  triggerVolumetricTwister?(point: Vec3): void;
+  triggerVolumetricCleave?(origin: Vec3, direction: Vec3): void;
+  spawnFxPuff?(point: Vec3, colorHex: string, count: number, lift?: number): void;
   teleportCaster?(destination: Vec3): void;
   restoreWorldNear?(center: Vec3, radius: number): void;
   findNearestTarget?(origin: Vec3, maxRange: number): Vec3 | null;
@@ -49,7 +59,7 @@ export class SpellBridge {
     this.vfx = params.vfx;
     this.audio = params.audio;
     this.world = params.world;
-    this.zones = new WorldZoneManager(28);
+    this.zones = new WorldZoneManager(24);
     this.zoneVfx = new WorldZoneVfxRenderer(params.scene);
   }
 
@@ -67,48 +77,87 @@ export class SpellBridge {
   }
 
   /**
-   * Dispatches each spell according to its TRUE 3D Archetype (no more everything-is-an-orb!).
+   * Dispatches every spell across Small Magic's REAL volumetric GLSL VFX engines + persistent world zones!
    */
   public cast(blueprint: SpellBlueprint, origin: Vec3, direction: Vec3): void {
     this.audio.playSpellCast(blueprint);
-    const targetPoint = this.traceAimPoint(origin, direction, 48);
+    const targetPoint = this.traceAimPoint(origin, direction, 54);
+    const groundPt: Vec3 = {
+      x: targetPoint.x,
+      y: this.world.getGroundHeight(targetPoint.x, targetPoint.z),
+      z: targetPoint.z,
+    };
+
     const isFiery =
       blueprint.tags.includes('BURNING') ||
       blueprint.tags.includes('HEAT') ||
       blueprint.tags.includes('MOLTEN');
+    const isWaterOrIce =
+      blueprint.tags.includes('WET') ||
+      blueprint.tags.includes('FROZEN') ||
+      blueprint.tags.includes('COLD');
+    const isWind = blueprint.tags.includes('AERIAL') || blueprint.tags.includes('PUSH');
 
     switch (blueprint.archetype) {
       case 'BLINK': {
-        const dest = {
-          x: targetPoint.x,
-          y: this.world.getGroundHeight(targetPoint.x, targetPoint.z),
-          z: targetPoint.z,
-        };
         this.zoneVfx.spawnNovaOrBlink(origin, blueprint, 'BLINK');
-        this.world.teleportCaster?.(dest);
-        this.zoneVfx.spawnNovaOrBlink(dest, blueprint, 'BLINK');
+        this.world.teleportCaster?.(groundPt);
+        this.zoneVfx.spawnNovaOrBlink(groundPt, blueprint, 'BLINK');
+        this.world.spawnFxPuff?.(groundPt, blueprint.vfx.primaryColor, 14, 2.2);
         this.audio.playBlinkDash();
         return;
       }
 
       case 'BEAM': {
-        this.zoneVfx.spawnBeam(origin, targetPoint, blueprint);
+        this.world.fireVolumetricBeam?.(origin, targetPoint, blueprint);
         this.scratchPoint.set(targetPoint.x, targetPoint.y, targetPoint.z);
-        const power = Math.max(10, Math.abs(blueprint.stats.forceImpulse) * 0.75);
+        const power = Math.max(12, Math.abs(blueprint.stats.forceImpulse) * 0.75);
         this.world.blast(this.scratchPoint, Math.max(2.6, blueprint.stats.radius * 2.8), power);
-        this.world.blastTrees?.(targetPoint, blueprint.stats.radius * 3.0, power, isFiery);
+        this.world.flatten(this.scratchPoint, blueprint.stats.radius * 3.0);
         if (isFiery) {
-          this.world.markGround?.(targetPoint.x, targetPoint.z, 3.2, 'SCORCH');
-          this.zones.spawnFromBlueprint(blueprint, targetPoint);
+          this.world.igniteVolumetricFire?.(targetPoint.x, targetPoint.z, 3.8, 0.9);
+          this.world.markGround?.(targetPoint.x, targetPoint.z, 3.6, 'SCORCH');
         }
+        this.world.spawnFxPuff?.(targetPoint, blueprint.vfx.primaryColor, 16, 2.8);
         this.audio.playSpellImpact(blueprint, power);
         return;
       }
 
       case 'SLASH': {
-        this.zoneVfx.spawnSlash(origin, direction, blueprint);
-        // Also run a fast piercing simulation carrier along the slash path to slice buildings & trees!
+        this.world.triggerVolumetricCleave?.(origin, direction);
+        if (isFiery) {
+          this.world.igniteVolumetricFire?.(groundPt.x, groundPt.z, 4.0, 0.8);
+        }
         this.spawnProjectileCarrier(blueprint, origin, direction);
+        return;
+      }
+
+      case 'SINGULARITY': {
+        const holePt = { x: groundPt.x, y: groundPt.y + 3.4, z: groundPt.z };
+        this.world.triggerVolumetricHole?.(holePt);
+        this.zones.spawnFromBlueprint(blueprint, holePt);
+        return;
+      }
+
+      case 'TWISTER': {
+        if (isFiery) {
+          // Pre-ignite meadow under twister so Small Magic's twister automatically becomes a Firestorm Cyclone!
+          this.world.igniteVolumetricFire?.(groundPt.x, groundPt.z, 4.5, 1.0);
+        }
+        this.world.triggerVolumetricTwister?.(groundPt);
+        this.zones.spawnFromBlueprint(blueprint, groundPt);
+        return;
+      }
+
+      case 'NOVA': {
+        this.world.triggerVolumetricBlast?.(groundPt);
+        this.zoneVfx.spawnNovaOrBlink(groundPt, blueprint, 'NOVA');
+        const blastR = Math.max(4.8, blueprint.stats.radius * 4.0);
+        if (isFiery) {
+          this.world.igniteVolumetricFire?.(groundPt.x, groundPt.z, blastR, 1.0);
+          this.world.markGround?.(groundPt.x, groundPt.z, blastR * 0.9, 'SCORCH');
+        }
+        this.zones.spawnFromBlueprint(blueprint, groundPt);
         return;
       }
 
@@ -116,64 +165,46 @@ export class SpellBridge {
         this.zoneVfx.spawnWave(origin, direction, blueprint, (x, z) =>
           this.world.getGroundHeight(x, z)
         );
-        // Leave persistent molten Lava along ground for Magma Fissure!
+        if (isWaterOrIce) {
+          this.world.quenchVolumetricFire?.(groundPt.x, groundPt.z, 6.0);
+          this.world.markGround?.(groundPt.x, groundPt.z, 4.5, 'FROST');
+        }
+        if (isWind) {
+          this.world.fanVolumetricFire?.(origin.x, origin.z, direction.x, direction.z, 6.0);
+        }
         if (blueprint.tags.includes('MOLTEN')) {
-          this.zones.spawnFromBlueprint(blueprint, targetPoint);
+          this.zones.spawnFromBlueprint(blueprint, groundPt);
+          this.world.igniteVolumetricFire?.(groundPt.x, groundPt.z, 4.2, 1.0);
         }
         this.spawnProjectileCarrier(blueprint, origin, direction);
         return;
       }
 
-      case 'NOVA': {
-        const groundPt = {
-          x: targetPoint.x,
-          y: this.world.getGroundHeight(targetPoint.x, targetPoint.z),
-          z: targetPoint.z,
-        };
-        this.zoneVfx.spawnNovaOrBlink(groundPt, blueprint, 'NOVA');
-        this.scratchPoint.set(groundPt.x, groundPt.y, groundPt.z);
-        const blastR = Math.max(4.5, blueprint.stats.radius * 4.2);
-        const power = Math.max(14, Math.abs(blueprint.stats.forceImpulse) * 0.85);
-        this.world.blast(this.scratchPoint, blastR, power);
-        this.world.flatten(this.scratchPoint, blastR * 1.2);
-        this.world.blastTrees?.(groundPt, blastR, power, isFiery);
-        if (isFiery) {
-          this.world.markGround?.(groundPt.x, groundPt.z, blastR * 0.8, 'SCORCH');
-        }
-        this.zones.spawnFromBlueprint(blueprint, groundPt);
-        this.audio.playSpellImpact(blueprint, power);
-        return;
-      }
-
       case 'RING_AOE':
       case 'DOME':
-      case 'SINGULARITY':
-      case 'TWISTER':
       case 'WALL':
       case 'RAIN': {
-        const groundPt = {
-          x: targetPoint.x,
-          y: this.world.getGroundHeight(targetPoint.x, targetPoint.z),
-          z: targetPoint.z,
-        };
-        const zonePos =
-          blueprint.archetype === 'SINGULARITY'
-            ? { x: groundPt.x, y: groundPt.y + 3.2, z: groundPt.z }
-            : groundPt;
-        const zone = this.zones.spawnFromBlueprint(blueprint, zonePos);
+        const zone = this.zones.spawnFromBlueprint(blueprint, groundPt);
+        const r = zone?.radius ?? 5.0;
 
         if (blueprint.archetype === 'WALL') {
-          this.world.heave(groundPt.x, groundPt.z, 3.6, 1.4);
+          this.world.heave(groundPt.x, groundPt.z, 4.0, 1.5);
+        }
+        if (blueprint.tags.includes('VINES') || blueprint.vitalityMode === 'HEAL' || blueprint.vitalityMode === 'RESTORE') {
+          this.world.regrowMeadow?.(groundPt.x, groundPt.z, r * 1.4);
+          this.world.spawnFxPuff?.(groundPt, blueprint.vfx.primaryColor, 20, 3.0);
         }
         if (blueprint.vitalityMode === 'RESTORE') {
-          this.world.restoreWorldNear?.(groundPt, zone?.radius ?? 6);
+          this.world.restoreWorldNear?.(groundPt, r);
         }
-        if (isFiery && zone) {
-          this.world.igniteTrees?.(groundPt, zone.radius);
-          this.world.markGround?.(groundPt.x, groundPt.z, zone.radius * 0.85, 'SCORCH');
+        if (isFiery) {
+          this.world.igniteVolumetricFire?.(groundPt.x, groundPt.z, r, 0.9);
+          this.world.markGround?.(groundPt.x, groundPt.z, r * 0.85, 'SCORCH');
         }
-        if (blueprint.tags.includes('FROZEN') && zone) {
-          this.world.markGround?.(groundPt.x, groundPt.z, zone.radius * 0.85, 'FROST');
+        if (isWaterOrIce) {
+          this.world.quenchVolumetricFire?.(groundPt.x, groundPt.z, r * 1.2);
+          this.world.frostRealTrees?.(groundPt, r * 1.4);
+          this.world.markGround?.(groundPt.x, groundPt.z, r * 0.9, 'FROST');
         }
         return;
       }
@@ -183,29 +214,31 @@ export class SpellBridge {
   public update(dt: number, casterPos?: Vec3): SimulationEvent[] {
     this.sim.step(dt, this.buildCollisionQuery());
 
-    // Step persistent zones (Lava, Time-Stop Domes, Black Holes, Twisters, Heal/Drain Rings, Sky Rifts)
     const expiredZones = this.zones.step(dt);
     for (const expired of expiredZones) {
       if (expired.kind === 'TIME_STOP_DOME') {
-        // Dramatic shockwave burst when Time-Stop ends and stored momentum resumes!
         this.zoneVfx.spawnNovaOrBlink(expired.position, expired.blueprint, 'NOVA');
         this.audio.playReaction();
       }
     }
 
-    // Apply continuous world-zone effects to destructible buildings & spawn sky-rift meteors!
+    // Persistent Lava continuously fuels real volumetric flames; Sky Rift rains meteors/starlight!
     this.rainCooldown = Math.max(0, this.rainCooldown - dt);
     for (const zone of this.zones.list()) {
-      this.scratchPoint.set(zone.position.x, zone.position.y, zone.position.z);
-      if (zone.kind === 'SINGULARITY') {
-        this.world.orbit(this.scratchPoint, zone.radius * 1.35, Math.max(1.8, zone.radius * 0.35), dt);
-      } else if (zone.kind === 'TWISTER') {
-        this.world.orbit(this.scratchPoint, zone.radius * 1.2, Math.max(1.5, zone.radius * 0.4), dt);
-        this.world.puff(this.scratchPoint, zone.radius, 14);
+      if (zone.kind === 'LAVA_POOL' && Math.random() < dt * 2.5) {
+        this.world.igniteVolumetricFire?.(zone.position.x, zone.position.z, zone.radius * 0.9, 0.5);
+      } else if (zone.kind === 'OVERGROWTH_RING' || zone.kind === 'HEAL_RING') {
+        if (Math.random() < dt * 4) {
+          this.world.spawnFxPuff?.(zone.position, zone.blueprint.vfx.primaryColor, 2, 2.4);
+        }
       } else if (zone.kind === 'GEYSER_RING') {
-        this.world.puff(this.scratchPoint, zone.radius, 22);
+        this.scratchPoint.set(zone.position.x, zone.position.y, zone.position.z);
+        this.world.puff(this.scratchPoint, zone.radius, 20);
+        if (Math.random() < dt * 8) {
+          this.world.spawnFxPuff?.(zone.position, '#E1F5FE', 3, 6.5);
+        }
       } else if (zone.kind === 'SKY_RIFT' && this.rainCooldown <= 0) {
-        this.rainCooldown = 0.32;
+        this.rainCooldown = 0.34;
         const rx = zone.position.x + (Math.random() - 0.5) * zone.radius * 1.4;
         const rz = zone.position.z + (Math.random() - 0.5) * zone.radius * 1.4;
         this.spawnProjectileCarrier(
@@ -286,8 +319,7 @@ export class SpellBridge {
     const dy = direction.y / len;
     const dz = direction.z / len;
 
-    const stepSize = 1.1;
-    for (let dist = 3.5; dist <= maxDist; dist += stepSize) {
+    for (let dist = 3.5; dist <= maxDist; dist += 1.1) {
       const px = origin.x + dx * dist;
       const py = origin.y + dy * dist;
       const pz = origin.z + dz * dist;
@@ -302,7 +334,6 @@ export class SpellBridge {
       }
     }
 
-    // Default placement 18 m ahead on meadow ground if looking up into sky
     const fx = origin.x + dx * 18;
     const fz = origin.z + dz * 18;
     return { x: fx, y: this.world.getGroundHeight(fx, fz), z: fz };
@@ -350,7 +381,6 @@ export class SpellBridge {
 
     this.world.blast(this.scratchPoint, blastRadius, blastPower);
     this.world.flatten(this.scratchPoint, blastRadius * 1.6);
-    this.world.blastTrees?.(point, blastRadius * 1.4, blastPower, isFiery);
 
     if (blueprint) {
       if (blueprint.tags.includes('HEAVY') || blueprint.tags.includes('PHYSICAL')) {
@@ -360,11 +390,14 @@ export class SpellBridge {
         this.world.puff(this.scratchPoint, blastRadius * 2.2, 22);
       }
       if (isFiery) {
+        this.world.igniteVolumetricFire?.(point.x, point.z, blastRadius, 0.9);
         this.world.markGround?.(point.x, point.z, blastRadius * 0.95, 'SCORCH');
         if (blueprint.tags.includes('MOLTEN')) {
           this.zones.spawnFromBlueprint(blueprint, point);
         }
       } else if (blueprint.tags.includes('FROZEN') || blueprint.tags.includes('COLD')) {
+        this.world.quenchVolumetricFire?.(point.x, point.z, blastRadius * 1.2);
+        this.world.frostRealTrees?.(point, blastRadius * 1.4);
         this.world.markGround?.(point.x, point.z, blastRadius * 0.95, 'FROST');
       }
       this.audio.playSpellImpact(blueprint, forceImpulse);
@@ -381,7 +414,7 @@ export class SpellBridge {
     const reactionRadius = 3.2 * radiusMultiplier;
     this.world.blast(this.scratchPoint, reactionRadius, bonusDamage * 0.85);
     this.world.flatten(this.scratchPoint, reactionRadius * 1.2);
-    this.world.blastTrees?.(point, reactionRadius, bonusDamage, false);
+    this.world.spawnFxPuff?.(point, '#FFF9C4', 18, 4.0);
     this.audio.playReaction();
   }
 }

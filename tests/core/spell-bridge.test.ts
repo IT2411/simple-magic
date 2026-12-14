@@ -22,8 +22,17 @@ function createTestBridge(overrides: Partial<DestructibleWorldAdapter> = {}) {
     orbit: vi.fn(),
     puff: vi.fn(),
     markGround: vi.fn(),
-    igniteTrees: vi.fn(),
-    blastTrees: vi.fn(),
+    igniteVolumetricFire: vi.fn(),
+    quenchVolumetricFire: vi.fn(),
+    fanVolumetricFire: vi.fn(),
+    regrowMeadow: vi.fn(),
+    frostRealTrees: vi.fn(),
+    fireVolumetricBeam: vi.fn(),
+    triggerVolumetricBlast: vi.fn(),
+    triggerVolumetricHole: vi.fn(),
+    triggerVolumetricTwister: vi.fn(),
+    triggerVolumetricCleave: vi.fn(),
+    spawnFxPuff: vi.fn(),
     teleportCaster: vi.fn(),
     restoreWorldNear: vi.fn(),
     ...overrides,
@@ -33,57 +42,39 @@ function createTestBridge(overrides: Partial<DestructibleWorldAdapter> = {}) {
   return { engine, bridge, world, vfx, audio };
 }
 
-describe('Sub-Phase 2.5B-2 — 10-Archetype Non-Orb SpellBridge & Living World VFX', () => {
-  it('spawns Overgrowth Ring (EARTH+LIGHT), Soul Drain Ring (DARK+LIGHT), and Persistent Lava (FIRE+EARTH)', () => {
-    const { engine, bridge, vfx } = createTestBridge();
-
-    const overgrowth = engine.compile({ elements: ['EARTH', 'LIGHT'], modifiers: [], sourceMode: 'SEAL_WEAVING' });
-    bridge.cast(overgrowth, { x: 0, y: 2, z: 10 }, { x: 0, y: -0.2, z: -1 });
-
-    const drain = engine.compile({ elements: ['DARK', 'LIGHT'], modifiers: [], sourceMode: 'SEAL_WEAVING' });
-    bridge.cast(drain, { x: 5, y: 2, z: 10 }, { x: 0, y: -0.2, z: -1 });
-
-    const magma = engine.compile({ elements: ['FIRE', 'EARTH'], modifiers: [], sourceMode: 'INCANTATION' });
-    bridge.cast(magma, { x: -5, y: 2, z: 10 }, { x: 0, y: -0.2, z: -1 });
-
-    bridge.update(0.05, { x: 0, y: 1.6, z: 10 });
-
-    const kinds = bridge.zones.list().map((z) => z.kind);
-    expect(kinds).toContain('OVERGROWTH_RING');
-    expect(kinds).toContain('DRAIN_RING');
-    expect(kinds).toContain('LAVA_POOL');
-    expect(bridge.zoneVfx.activeZoneVisualCount).toBeGreaterThanOrEqual(3);
-
-    bridge.dispose();
-    vfx.dispose();
-  });
-
-  it('fires full-length LIGHT+LIGHT Beam immediately with tree blast & ground scorch, and teleports on SPACE+LIGHT Blink', () => {
+describe('Sub-Phase 2.6A — Real Small Magic Volumetric VFX SpellBridge', () => {
+  it('routes FIRE+FIRE to volumetric blast + volumetric fire, DARK+DARK to hole, WIND+WIND to twister, SPACE+SPACE to cleave, LIGHT+LIGHT to beam', () => {
     const { engine, bridge, world, vfx } = createTestBridge();
 
-    const beam = engine.compile({ elements: ['LIGHT', 'LIGHT'], modifiers: [], sourceMode: 'INCANTATION' });
-    bridge.cast(beam, { x: 0, y: 2, z: 10 }, { x: 0, y: -0.1, z: -1 });
-    expect(world.blast).toHaveBeenCalled();
-    expect(world.blastTrees).toHaveBeenCalled();
-    expect(bridge.zoneVfx.activeTransientCount).toBeGreaterThanOrEqual(1);
+    bridge.cast(engine.compile({ elements: ['FIRE'], modifiers: [], sourceMode: 'SEAL_WEAVING' }), { x: 0, y: 2, z: 10 }, { x: 0, y: -0.2, z: -1 });
+    expect(world.triggerVolumetricBlast).toHaveBeenCalledTimes(1);
+    expect(world.igniteVolumetricFire).toHaveBeenCalledTimes(1);
 
-    const blink = engine.compile({ elements: ['SPACE', 'LIGHT'], modifiers: [], sourceMode: 'SEAL_WEAVING' });
-    bridge.cast(blink, { x: 0, y: 2, z: 10 }, { x: 0, y: -0.2, z: -1 });
-    expect(world.teleportCaster).toHaveBeenCalled();
+    bridge.cast(engine.compile({ elements: ['DARK'], modifiers: [], sourceMode: 'SEAL_WEAVING' }), { x: 0, y: 2, z: 10 }, { x: 0, y: -0.2, z: -1 });
+    expect(world.triggerVolumetricHole).toHaveBeenCalledTimes(1);
+
+    bridge.cast(engine.compile({ elements: ['WIND'], modifiers: [], sourceMode: 'SEAL_WEAVING' }), { x: 0, y: 2, z: 10 }, { x: 0, y: -0.2, z: -1 });
+    expect(world.triggerVolumetricTwister).toHaveBeenCalledTimes(1);
+
+    bridge.cast(engine.compile({ elements: ['SPACE'], modifiers: [], sourceMode: 'SEAL_WEAVING' }), { x: 0, y: 2, z: 10 }, { x: 0, y: -0.2, z: -1 });
+    expect(world.triggerVolumetricCleave).toHaveBeenCalledTimes(1);
+
+    bridge.cast(engine.compile({ elements: ['LIGHT'], modifiers: [], sourceMode: 'SEAL_WEAVING' }), { x: 0, y: 2, z: 10 }, { x: 0, y: -0.2, z: -1 });
+    expect(world.fireVolumetricBeam).toHaveBeenCalledTimes(1);
 
     bridge.dispose();
     vfx.dispose();
   });
 
-  it('activates real Time-Stop Dome and detects hasActiveTimeStop()', () => {
-    const { engine, bridge, vfx } = createTestBridge();
+  it('regrows burnt meadow on EARTH+LIGHT Overgrowth Ring and quenches fire + frosts real trees on WATER+WIND Glacier Spires', () => {
+    const { engine, bridge, world, vfx } = createTestBridge();
 
-    const timeStop = engine.compile({ elements: ['TIME', 'TIME'], modifiers: [], sourceMode: 'SEAL_WEAVING' });
-    bridge.cast(timeStop, { x: 0, y: 2, z: 10 }, { x: 0, y: -0.2, z: -1 });
-    bridge.update(0.05);
+    bridge.cast(engine.compile({ elements: ['EARTH', 'LIGHT'], modifiers: [], sourceMode: 'SEAL_WEAVING' }), { x: 0, y: 2, z: 10 }, { x: 0, y: -0.2, z: -1 });
+    expect(world.regrowMeadow).toHaveBeenCalledTimes(1);
 
-    expect(bridge.hasActiveTimeStop()).toBe(true);
-    expect(bridge.zones.list()[0]?.kind).toBe('TIME_STOP_DOME');
+    bridge.cast(engine.compile({ elements: ['WATER', 'WIND'], modifiers: [], sourceMode: 'SEAL_WEAVING' }), { x: 0, y: 2, z: 10 }, { x: 0, y: -0.2, z: -1 });
+    expect(world.quenchVolumetricFire).toHaveBeenCalledTimes(1);
+    expect(world.frostRealTrees).toHaveBeenCalledTimes(1);
 
     bridge.dispose();
     vfx.dispose();

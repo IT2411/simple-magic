@@ -2,19 +2,26 @@ import * as THREE from 'three';
 import { SpellAudioEngine } from '../core/audio/spell-audio';
 import { SpellSimulation } from '../core/simulation/spell-simulation';
 import type { SpellEngine } from '../core/spell-engine/spell-engine';
-import type { QualityPreset, SpellBlueprint } from '../core/types';
+import type { QualityPreset, SpellBlueprint, Vec3 } from '../core/types';
 import { SpellVfxRenderer } from '../core/vfx/spell-vfx-renderer';
-import { InteractiveTreeField } from './interactive-trees';
 import { createAir } from './small-magic/air.js';
-import { createFx } from './small-magic/fx.js';
+import { createBeam, type SmallMagicBeam } from './small-magic/beam.js';
+import { createBlast, type SmallMagicBlast } from './small-magic/blast.js';
+import { createCleave, type SmallMagicCleave } from './small-magic/cleave.js';
+import { createFire, type SmallMagicFire } from './small-magic/fire.js';
+import { createFlames } from './small-magic/flames.js';
+import { createFx, type SmallMagicFx } from './small-magic/fx.js';
 import {
   setVegetationCounts,
   type SmallMagicGraphics,
 } from './small-magic/graphics.js';
+import { createHole, type SmallMagicHole } from './small-magic/hole.js';
 import { createWorld, ground } from './small-magic/meadow/world.js';
 import { createRuin, type SmallMagicRuin } from './small-magic/ruin.js';
 import { createStaff, type SmallMagicStaff } from './small-magic/staff.js';
+import { createTwister, type SmallMagicTwister } from './small-magic/twister.js';
 import { type DestructibleWorldAdapter, SpellBridge } from './spell-bridge';
+import { ValleyCliffs } from './valley-cliffs';
 
 export interface MeadowHostCallbacks {
   onStatus?: (message: string) => void;
@@ -28,7 +35,6 @@ const MOVE_SPEED = 7.8;
 const SPRINT_MULTIPLIER = 1.65;
 const JUMP_VELOCITY = 6.2;
 const GRAVITY = 18.0;
-const VALLEY_RADIUS = 82;
 
 const MEADOW_PRESETS: Record<QualityPreset, { gfx: SmallMagicGraphics; pixelRatioCap: number }> = {
   LOW: {
@@ -45,6 +51,11 @@ const MEADOW_PRESETS: Record<QualityPreset, { gfx: SmallMagicGraphics; pixelRati
   },
 };
 
+function hexToRgbTuple(hex: string): [number, number, number] {
+  const c = new THREE.Color(hex);
+  return [c.r, c.g, c.b];
+}
+
 export class MeadowHost {
   private readonly container: HTMLElement;
   private readonly renderer: THREE.WebGLRenderer;
@@ -54,13 +65,33 @@ export class MeadowHost {
   private readonly audio: SpellAudioEngine;
   private readonly sim: SpellSimulation;
   private bridge: SpellBridge | null = null;
-  private trees: InteractiveTreeField | null = null;
+  private cliffs: ValleyCliffs | null = null;
 
+  // Real Small Magic MIT v2.2.1 volumetric GLSL engines
   private air: ReturnType<typeof createAir> | null = null;
   private meadow: Awaited<ReturnType<typeof createWorld>> | null = null;
-  private fx: ReturnType<typeof createFx> | null = null;
+  private fx: SmallMagicFx | null = null;
+  private fire: SmallMagicFire | null = null;
+  private beam: SmallMagicBeam | null = null;
+  private blast: SmallMagicBlast | null = null;
+  private hole: SmallMagicHole | null = null;
+  private twister: SmallMagicTwister | null = null;
+  private cleave: SmallMagicCleave | null = null;
   private ruin: SmallMagicRuin | null = null;
   private staff: SmallMagicStaff | null = null;
+
+  // Timers driving sustained volumetric effects (beam fade, blast gather->fire, hole hold->release, twister steer->release, cleave)
+  private activeBeamTimer = 0;
+  private beamFrom = new THREE.Vector3();
+  private beamTo = new THREE.Vector3();
+  private beamOuterRgb: [number, number, number] = [1, 0.85, 0.3];
+  private beamCoreRgb: [number, number, number] = [1, 1, 1];
+  private activeBlastTimer = 0;
+  private activeHoleTimer = 0;
+  private activeTwisterTimer = 0;
+  private twisterTarget = new THREE.Vector3();
+  private activeCleaveTimer = 0;
+  private cleaveDir = new THREE.Vector3(0, 0, -1);
 
   private readonly feet = new THREE.Vector3(0, 0, 18);
   private readonly vel = new THREE.Vector3();
@@ -71,7 +102,6 @@ export class MeadowHost {
   private pointerLocked = false;
   private inputBlocked = false;
 
-  // Player Vitality (healed by Spring of Life / Overgrowth / Sanctuary; siphoned by Soul Drain Ring; burned by standing in Lava!)
   private playerHp = 80;
   private readonly maxHp = 100;
   private lastReportedHp = -1;
@@ -126,9 +156,8 @@ export class MeadowHost {
       1600
     );
 
-    // Subtle sunlight & sky fill for procedural 3D trees, vines, stone walls & spikes
-    const hemi = new THREE.HemisphereLight(0xcfe8ff, 0x4d6b3b, 1.15);
-    const sunDir = new THREE.DirectionalLight(0xfff5db, 1.0);
+    const hemi = new THREE.HemisphereLight(0xd4ecff, 0x4b6b3c, 1.15);
+    const sunDir = new THREE.DirectionalLight(0xfff4d6, 1.05);
     sunDir.position.set(45, 75, 35);
     this.scene.add(hemi, sunDir);
 
@@ -147,9 +176,7 @@ export class MeadowHost {
 
   public setInputBlocked(blocked: boolean): void {
     this.inputBlocked = blocked;
-    if (blocked) {
-      this.keysDown.clear();
-    }
+    if (blocked) this.keysDown.clear();
   }
 
   public setPreviewColor(hexColor: string): void {
@@ -187,9 +214,25 @@ export class MeadowHost {
     if (this.meadow.far) this.camera.far = this.meadow.far;
     this.camera.updateProjectionMatrix();
 
-    this.fx = createFx(this.air);
+    // Physical unclimbable mountain cliffs ringing the lush meadow valley!
+    this.cliffs = new ValleyCliffs(this.scene, (x, z) => this.sampleGround(x, z), {
+      playableRadius: 78,
+      cliffCount: 52,
+    });
 
-    say('Loading destructible hamlet & living trees...');
+    say('Initializing volumetric fire, beam, black hole & twister shaders...');
+    this.fx = createFx(this.air);
+    if (this.fx.mesh) this.scene.add(this.fx.mesh);
+    if (this.fx.group) this.scene.add(this.fx.group);
+
+    const flames = createFlames(this.air, this.quality === 'LOW' ? 1400 : 2800);
+    this.scene.add(flames.mesh);
+    this.fire = createFire({ world: this.meadow, air: this.air, fx: this.fx, flames });
+
+    this.beam = createBeam(this.air);
+    this.scene.add(this.beam.mesh);
+
+    say('Loading destructible hamlet...');
     this.ruin = await createRuin({
       air: this.air,
       meadow: this.meadow,
@@ -202,8 +245,39 @@ export class MeadowHost {
       return null;
     });
 
-    // Spawn 26 real destructible, flammable, black-hole-pulled, time-freezable trees!
-    this.trees = new InteractiveTreeField(this.scene, (x, z) => this.sampleGround(x, z));
+    this.blast = createBlast({
+      air: this.air,
+      world: this.meadow,
+      fx: this.fx,
+      fire: this.fire,
+      ruin: this.ruin,
+      scene: this.scene,
+    });
+    this.hole = createHole({
+      air: this.air,
+      world: this.meadow,
+      fx: this.fx,
+      fire: this.fire,
+      ruin: this.ruin,
+      scene: this.scene,
+    });
+    this.twister = createTwister({
+      air: this.air,
+      world: this.meadow,
+      fx: this.fx,
+      fire: this.fire,
+      ruin: this.ruin,
+      scene: this.scene,
+    });
+    this.cleave = createCleave({
+      air: this.air,
+      world: this.meadow,
+      ruin: this.ruin,
+      fx: this.fx,
+      scene: this.scene,
+      camera: this.camera,
+      heard: () => {},
+    });
 
     try {
       this.staff = createStaff({ air: this.air, atlas: this.meadow.atlas });
@@ -240,21 +314,66 @@ export class MeadowHost {
       markGround: (x, z, r, kind) => {
         this.meadow?.mark?.(x, z, r, kind === 'SCORCH' ? 0 : 1, 1);
       },
-      igniteTrees: (center, radius) => {
-        this.trees?.igniteInRadius(center, radius);
+      igniteVolumetricFire: (x, z, r, strength = 0.85) => {
+        this.fire?.ignite(x, z, r, strength);
+        this.kindleRealMeadowTrees({ x, y: this.sampleGround(x, z), z }, r + 2.0);
       },
-      blastTrees: (center, radius, power, ignite) => {
-        this.trees?.applyBlast(center, radius, power, ignite);
+      quenchVolumetricFire: (x, z, r) => {
+        if (this.fire?.quench(x, z, r)) {
+          this.spawnFxPuffs({ x, y: this.sampleGround(x, z) + 0.5, z }, '#E1F5FE', 8, 2.8);
+        }
+      },
+      fanVolumetricFire: (x, z, dx, dz, wide) => {
+        this.fire?.fan(x, z, dx, dz, wide);
+      },
+      regrowMeadow: (x, z, r) => {
+        this.fire?.regrow(x, z, r, 1.0);
+      },
+      frostRealTrees: (center, radius) => {
+        this.frostRealMeadowTrees(center, radius);
+      },
+      fireVolumetricBeam: (origin, target, blueprint) => {
+        this.beamFrom.set(origin.x, origin.y, origin.z);
+        this.beamTo.set(target.x, target.y, target.z);
+        this.beamOuterRgb = hexToRgbTuple(blueprint.vfx.primaryColor);
+        this.beamCoreRgb = hexToRgbTuple(blueprint.vfx.coreColor);
+        this.activeBeamTimer = 0.55;
+      },
+      triggerVolumetricBlast: (point) => {
+        if (!this.blast) return;
+        this.blast.cancel();
+        this.blast.begin(new THREE.Vector3(point.x, point.y, point.z));
+        this.activeBlastTimer = 0.45;
+      },
+      triggerVolumetricHole: (point) => {
+        if (!this.hole) return;
+        this.hole.release();
+        this.hole.begin(new THREE.Vector3(point.x, point.y, point.z), this.camera.position.clone());
+        this.activeHoleTimer = 4.2;
+      },
+      triggerVolumetricTwister: (point) => {
+        if (!this.twister) return;
+        this.twister.release();
+        this.twisterTarget.set(point.x, point.y, point.z);
+        this.twister.begin(this.twisterTarget.clone());
+        this.activeTwisterTimer = 5.2;
+      },
+      triggerVolumetricCleave: (_origin, direction) => {
+        if (!this.cleave) return;
+        this.cleaveDir.set(direction.x, direction.y, direction.z).normalize();
+        this.activeCleaveTimer = 0.75;
+      },
+      spawnFxPuff: (point, hex, count, lift = 2.4) => {
+        this.spawnFxPuffs(point, hex, count, lift);
       },
       teleportCaster: (dest) => {
-        const clampedX = Math.max(-VALLEY_RADIUS, Math.min(VALLEY_RADIUS, dest.x));
-        const clampedZ = Math.max(-VALLEY_RADIUS, Math.min(VALLEY_RADIUS, dest.z));
-        this.feet.set(clampedX, this.sampleGround(clampedX, clampedZ), clampedZ);
+        this.feet.set(dest.x, this.sampleGround(dest.x, dest.z), dest.z);
+        this.cliffs?.constrainFeet(this.feet);
         this.vel.set(0, 0, 0);
       },
       restoreWorldNear: () => {
-        this.trees?.reset();
         this.ruin?.reset();
+        this.fire?.reset();
       },
       findNearestTarget: () => ({ x: 0, y: this.sampleGround(0, 0) + 3, z: 0 }),
     };
@@ -285,8 +404,8 @@ export class MeadowHost {
     } else {
       this.launchOrigin
         .copy(this.camera.position)
-        .addScaledVector(this.launchDir, 1.2)
-        .add(new THREE.Vector3(0, -0.18, 0));
+        .addScaledVector(this.launchDir, 1.35)
+        .add(new THREE.Vector3(0.28, -0.24, 0));
     }
 
     this.castKick = 1.0;
@@ -299,11 +418,20 @@ export class MeadowHost {
 
   public resetMeadow(): void {
     this.bridge?.clear();
+    this.fire?.reset();
+    this.blast?.cancel();
+    this.hole?.release();
+    this.twister?.release();
+    this.cleave?.clear();
     this.ruin?.reset();
-    this.trees?.reset();
+    this.activeBeamTimer = 0;
+    this.activeBlastTimer = 0;
+    this.activeHoleTimer = 0;
+    this.activeTwisterTimer = 0;
+    this.activeCleaveTimer = 0;
     this.playerHp = this.maxHp;
     this.callbacks.onVitalityChange?.(this.playerHp, this.maxHp);
-    this.callbacks.onStatus?.('Meadow structures & trees restored');
+    this.callbacks.onStatus?.('Meadow structures & fires restored');
   }
 
   public requestPointerLock(): void {
@@ -321,12 +449,64 @@ export class MeadowHost {
     window.removeEventListener('blur', this.clearHeldKeys);
     document.removeEventListener('visibilitychange', this.clearHeldKeys);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
-    this.trees?.dispose();
+    this.cliffs?.dispose();
     this.bridge?.dispose();
     this.vfx.dispose();
     this.audio.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
+  }
+
+  private kindleRealMeadowTrees(center: Vec3, radius: number): void {
+    const trees = this.meadow?.trees;
+    if (!trees || !this.fire) return;
+    for (let i = 1; i < trees.length; i++) {
+      const tree = trees[i];
+      if (!tree) continue;
+      const hit = tree.clumps.some(
+        ([x, y, z, cr]) => Math.hypot(x - center.x, y - center.y, z - center.z) < cr + radius
+      );
+      if (hit) {
+        tree.frost = 0;
+        this.fire.kindle(tree);
+        this.meadow?.treeChanged?.(tree);
+      }
+    }
+  }
+
+  private frostRealMeadowTrees(center: Vec3, radius: number): void {
+    const trees = this.meadow?.trees;
+    if (!trees) return;
+    for (let i = 1; i < trees.length; i++) {
+      const tree = trees[i];
+      if (!tree) continue;
+      const hit = tree.clumps.some(
+        ([x, y, z, cr]) => Math.hypot(x - center.x, y - center.y, z - center.z) < cr + radius
+      );
+      if (hit) {
+        tree.frost = 1;
+        this.meadow?.treeChanged?.(tree);
+      }
+    }
+  }
+
+  private spawnFxPuffs(point: Vec3, hexColor: string, count: number, lift: number): void {
+    if (!this.fx?.spawn) return;
+    const col = hexToRgbTuple(hexColor);
+    for (let i = 0; i < count; i++) {
+      this.fx.spawn({
+        kind: 2,
+        x: point.x + (Math.random() - 0.5) * 3.0,
+        y: point.y + 0.3 + Math.random() * 0.8,
+        z: point.z + (Math.random() - 0.5) * 3.0,
+        vy: lift * (0.6 + Math.random() * 0.7),
+        life: 1.4 + Math.random() * 0.8,
+        size: [0.55, 2.0],
+        colour: col,
+        alpha: 0.55,
+        wind: 0.4,
+      });
+    }
   }
 
   private sampleGround(x: number, z: number): number {
@@ -362,14 +542,11 @@ export class MeadowHost {
 
   private readonly onPointerLockChange = (): void => {
     this.pointerLocked = document.pointerLockElement === this.renderer.domElement;
-    if (!this.pointerLocked) {
-      this.keysDown.clear();
-    }
+    if (!this.pointerLocked) this.keysDown.clear();
   };
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
-    if (this.inputBlocked) return;
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (this.inputBlocked || e.metaKey || e.ctrlKey || e.altKey) return;
     this.keysDown.add(e.code);
   };
 
@@ -414,12 +591,8 @@ export class MeadowHost {
     this.feet.x += dirX * speed * dt;
     this.feet.z += dirZ * speed * dt;
 
-    const distFromCenter = Math.hypot(this.feet.x, this.feet.z);
-    if (distFromCenter > VALLEY_RADIUS) {
-      const pull = VALLEY_RADIUS / distFromCenter;
-      this.feet.x *= pull;
-      this.feet.z *= pull;
-    }
+    // Collide naturally against the physical rocky mountain cliff ring!
+    this.cliffs?.constrainFeet(this.feet);
 
     if (this.grounded && !this.inputBlocked && this.keysDown.has('Space')) {
       this.vel.y = JUMP_VELOCITY;
@@ -446,6 +619,83 @@ export class MeadowHost {
     return speed;
   }
 
+  private stepVolumetricEngines(dt: number, realDt: number, isTimeStopped: boolean): void {
+    const simDt = isTimeStopped ? 0 : dt;
+
+    // 1. Real volumetric tapering Beam
+    if (this.beam) {
+      if (this.activeBeamTimer > 0) {
+        this.activeBeamTimer = Math.max(0, this.activeBeamTimer - realDt);
+        const power = Math.min(1.4, (this.activeBeamTimer / 0.55) * 1.4);
+        this.beam.set(
+          this.beamFrom,
+          this.beamTo,
+          0,
+          0.03,
+          0.42,
+          this.beamOuterRgb,
+          this.beamCoreRgb,
+          power
+        );
+      } else {
+        this.beam.set(this.beamFrom, this.beamTo, 0, 0.01, 0.01, this.beamOuterRgb, this.beamCoreRgb, 0);
+      }
+    }
+
+    // 2. Real volumetric Blast
+    if (this.blast) {
+      if (this.activeBlastTimer > 0 && !isTimeStopped) {
+        this.activeBlastTimer -= dt;
+        const ready = this.blast.gather(dt * 4.5);
+        if (ready || this.activeBlastTimer <= 0) {
+          this.blast.fire();
+          this.activeBlastTimer = 0;
+        }
+      }
+      this.blast.update(simDt, realDt, this.camera.position);
+    }
+
+    // 3. Real space-warping Black Hole
+    if (this.hole) {
+      if (this.activeHoleTimer > 0 && !isTimeStopped) {
+        this.activeHoleTimer -= dt;
+        const done = this.hole.hold(dt);
+        if (done || this.activeHoleTimer <= 0) {
+          this.hole.release();
+          this.activeHoleTimer = 0;
+        }
+      }
+      this.hole.update(simDt, realDt, this.camera.position);
+    }
+
+    // 4. Real towering Twister
+    if (this.twister) {
+      if (this.activeTwisterTimer > 0 && !isTimeStopped) {
+        this.activeTwisterTimer -= dt;
+        const done = this.twister.steer(this.twisterTarget, dt);
+        if (done || this.activeTwisterTimer <= 0) {
+          this.twister.release();
+          this.activeTwisterTimer = 0;
+        }
+      }
+      this.twister.update(simDt, realDt, this.camera.position);
+    }
+
+    // 5. Real Dimension Cleave
+    if (this.cleave) {
+      if (this.activeCleaveTimer > 0) {
+        this.activeCleaveTimer = Math.max(0, this.activeCleaveTimer - realDt);
+        this.cleave.hold(this.activeCleaveTimer > 0.15, this.camera.position, this.cleaveDir);
+      } else if (this.cleave.phase !== 'idle') {
+        this.cleave.hold(false, this.camera.position, this.cleaveDir);
+      }
+    }
+
+    // 6. Real moving volumetric meadow flames + fx particle engine
+    this.fire?.step(simDt, this.camera.position);
+    this.fx?.update?.(simDt, realDt);
+  }
+
   private updatePlayerVitality(dt: number): void {
     if (!this.bridge) return;
     const sample = this.bridge.zones.sampleFieldAt({
@@ -454,7 +704,6 @@ export class MeadowHost {
       z: this.feet.z,
     });
 
-    // Healing rings restore HP; standing in Lava burns HP; active Soul-Drain rings siphon HP back to caster!
     if (sample.healPerSec > 0) {
       this.playerHp = Math.min(this.maxHp, this.playerHp + sample.healPerSec * dt);
     }
@@ -477,32 +726,34 @@ export class MeadowHost {
     if (this.disposed) return;
     this.rafId = requestAnimationFrame(this.loop);
 
-    const dt = Math.min(0.04, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
+    const realDt = Math.min(0.04, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
     this.lastFrameMs = nowMs;
 
     const isTimeStopped = this.bridge?.hasActiveTimeStop() ?? false;
+    const worldPace =
+      (this.blast?.pace ?? 1) * (this.hole?.pace ?? 1) * (this.cleave?.pace ?? 1);
+    const dt = isTimeStopped ? 0 : realDt * worldPace;
 
     if (this.air && !isTimeStopped) {
       this.air.uniforms.uNow.value += dt;
     }
 
-    const moveSpeed = this.updateMovement(dt);
+    const moveSpeed = this.updateMovement(realDt);
     this.meadow?.update?.(isTimeStopped ? 0.0001 : dt, this.feet, this.camera, moveSpeed);
 
-    // Real Time-Stop Dome halts falling bricks & ruin physics completely!
     if (!isTimeStopped) {
       this.ruin?.update(Math.min(dt, 1 / 60));
     }
-    this.fx?.update?.(isTimeStopped ? 0 : dt);
+
+    this.stepVolumetricEngines(dt, realDt, isTimeStopped);
 
     if (this.bridge) {
-      const events = this.bridge.update(dt, {
+      const events = this.bridge.update(realDt, {
         x: this.feet.x,
         y: this.feet.y,
         z: this.feet.z,
       });
-      this.trees?.update(dt, this.bridge.zones);
-      this.updatePlayerVitality(dt);
+      this.updatePlayerVitality(realDt);
 
       for (const evt of events) {
         if (evt.type === 'spell:reaction') {
@@ -511,8 +762,8 @@ export class MeadowHost {
       }
     }
 
-    this.castKick = Math.max(0, this.castKick - dt * 3.5);
-    this.staff?.cast?.(this.previewColor, 1.0 + this.castKick * 0.8, 0, this.castKick, dt, 0);
+    this.castKick = Math.max(0, this.castKick - realDt * 3.5);
+    this.staff?.cast?.(this.previewColor, 1.0 + this.castKick * 0.8, 0, this.castKick, realDt, 0);
 
     this.renderer.clear();
     this.renderer.render(this.scene, this.camera);
@@ -524,7 +775,7 @@ export class MeadowHost {
       this.staff.render(this.renderer);
     }
 
-    this.fpsAccum += dt;
+    this.fpsAccum += realDt;
     this.fpsFrames++;
     if (this.fpsAccum >= 0.5) {
       const fps = Math.round(this.fpsFrames / this.fpsAccum);
