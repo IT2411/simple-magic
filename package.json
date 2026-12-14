@@ -26,6 +26,7 @@
     "vitest": "^3.0.0"
   },
   "dependencies": {
-    "three": "^0.186.1"
+    "three": "^0.186.1",
+    "three.quarks": "^0.18.0"
   }
 }

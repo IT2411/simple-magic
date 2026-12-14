@@ -36,6 +36,8 @@ export interface WorldCollisionQuery {
   raycastHit?(from: Vec3, to: Vec3, radius: number, entityId: string): SpellHitInfo | null;
   /** Returns targetable world positions (enemies, dummies, structures) for SEEK. */
   findNearestTarget?(origin: Vec3, maxRange: number, excludeId?: string): Vec3 | null;
+  /** Returns true when a TIME_STOP / STASIS dome freezes entities at this 3D point. */
+  isFrozenAt?(position: Vec3): boolean;
 }
 
 export interface SpellSimulationConfig {
@@ -160,6 +162,13 @@ export class SpellSimulation {
 
     for (const entity of activeList) {
       if (!entity.isAlive) continue;
+
+      // Real Time-Stop Dome: freeze spells dead in mid-air without consuming lifetime!
+      if (query.isFrozenAt?.(entity.position)) {
+        entity.customState["timeFrozen"] = true;
+        continue;
+      }
+      entity.customState["timeFrozen"] = false;
 
       entity.age += dt;
       this.runTickHooks(entity, dt, worldCtx);
