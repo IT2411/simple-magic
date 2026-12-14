@@ -10,7 +10,7 @@ export default tseslint.config(
       'coverage',
       'upstream',
       'vendor',
-      'src/world/small-magic',
+      'src/small-magic',
     ],
   },
   {

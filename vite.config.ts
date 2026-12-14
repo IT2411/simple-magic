@@ -5,6 +5,7 @@ const rootDir = fileURLToPath(new URL('.', import.meta.url));
 
 export default defineConfig({
   base: './',
+  publicDir: 'public',
   resolve: {
     alias: [
       {
@@ -17,7 +18,7 @@ export default defineConfig({
       },
       {
         find: /^three\/webgpu$/,
-        replacement: `${rootDir}src/world/small-magic/physics/three-webgpu-shim.js`,
+        replacement: `${rootDir}src/small-magic/physics/three-webgpu-shim.js`,
       },
     ],
   },
@@ -26,7 +27,7 @@ export default defineConfig({
   },
   build: {
     target: 'es2022',
-    chunkSizeWarningLimit: 2000,
+    chunkSizeWarningLimit: 8000,
   },
   test: {
     environment: 'node',

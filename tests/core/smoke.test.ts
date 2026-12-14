@@ -4,7 +4,7 @@ import { ENGINE_VERSION } from '../../src/main';
 
 describe('Sub-Phase 1.1 Bootstrap', () => {
   it('exposes the engine version', () => {
-    expect(ENGINE_VERSION).toBe('0.2.0');
+    expect(ENGINE_VERSION).toBe('0.3.0');
   });
 
   it('supports dual-element extensible spell intents at the type level', () => {

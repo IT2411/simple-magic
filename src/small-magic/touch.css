@@ -1,0 +1,18 @@
+body.touch { touch-action: none; -webkit-user-select: none; user-select: none; }
+#touch-controls { position: fixed; inset: 0; z-index: 5; pointer-events: none; color: #f6ead0; font: 14px Georgia, serif; }
+#touch-controls button { pointer-events: auto; touch-action: none; color: #f6ead0; background: #150f29b8; border: 1px solid #f1d9a48c; border-radius: 14px; min-width: 48px; min-height: 46px; padding: 10px; font: inherit; }
+#touch-controls button:active, #touch-controls button.held { background: #77592cdd; border-color: #fff3cf; }
+.touch-top { position: absolute; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); display: flex; gap: 8px; }
+#touch-stick { pointer-events: auto; touch-action: none; position: absolute; left: max(22px, env(safe-area-inset-left)); bottom: max(65px, calc(env(safe-area-inset-bottom) + 44px)); width: clamp(100px, 19vmin, 148px); aspect-ratio: 1; border: 1px solid #f1d9a488; border-radius: 50%; background: #150f2966; }
+#touch-stick i { position: absolute; width: 36%; height: 36%; left: 32%; top: 32%; border-radius: 50%; background: #f1d9a455; border: 1px solid #f1d9a4; box-sizing: border-box; }
+#touch-stick span { position: absolute; top: 108%; width: 100%; text-align: center; font-size: 11px; letter-spacing: .16em; }
+.touch-actions { position: absolute; right: max(16px, env(safe-area-inset-right)); bottom: max(65px, calc(env(safe-area-inset-bottom) + 44px)); display: grid; grid-template-columns: auto auto; gap: 9px; }
+.touch-cast { grid-column: span 2; min-height: 68px !important; }
+.touch-cast small { font-size: 11px; opacity: .75; }
+.touch-spells { position: absolute; bottom: max(10px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); display: flex; gap: 12px; align-items: center; white-space: nowrap; }
+.touch-spells span { font-size: 11px; text-shadow: 0 1px 4px #000; }
+#touch-controls.paused > :not(.touch-top), #touch-controls.paused [data-action]:not([data-action="pause"]) { display: none; }
+body.touch #grab, body.touch #hint, body.touch #reset-tip { display: none; }
+body.touch #spells { --s: clamp(28px, 6vmin, 55px); top: max(12px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left)); }
+body.touch #spells .name { font-size: 12px; }
+@media (orientation: portrait) { .touch-top { top: max(92px, calc(env(safe-area-inset-top) + 80px)); } .touch-spells span { max-width: 115px; white-space: normal; text-align: center; } }

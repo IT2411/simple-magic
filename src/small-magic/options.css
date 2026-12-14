@@ -1,0 +1,16 @@
+#player-options { font: 14px/1.45 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif; color: #f6ead0; }
+.player-tools { z-index: 12; position: fixed; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); display: flex; gap: 8px; }
+#player-options button, #player-options select { color: #f6ead0; border: 1px solid #f1d9a488; border-radius: 9px; background: #20182ef2; min-height: 44px; padding: 8px 12px; font: inherit; touch-action: manipulation; }
+#player-options button:focus-visible, #player-options input:focus-visible, #player-options select:focus-visible { outline: 2px solid #ffe2a0; outline-offset: 3px; }
+#graphics-panel { z-index: 13; position: fixed; right: max(12px, env(safe-area-inset-right)); top: max(66px, calc(env(safe-area-inset-top) + 54px)); width: min(370px, calc(100vw - 24px)); max-height: calc(100dvh - 90px); overflow-y: auto; overscroll-behavior: contain; box-sizing: border-box; padding: 18px; border: 1px solid #f1d9a488; border-radius: 16px; background: #150f29fa; box-shadow: 0 12px 48px #0009; touch-action: pan-y; }
+.graphics-heading, .fixed-setting, #graphics-panel label { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.graphics-heading { margin-bottom: 16px; } .graphics-heading h2 { font-size: 18px; margin: 0; }
+#graphics-panel label { margin: 13px 0; } #graphics-panel p { font-size: 12px; color: #d6cab6; }
+.fixed-setting { margin: 6px 0; } .fixed-setting strong { font-size: 13px; font-weight: 500; }
+#graphics-panel label > span { display: flex; align-items: center; gap: 6px; }
+#graphics-panel input[type=range] { width: min(130px, 30vw); accent-color: #f1d9a4; min-height: 36px; }
+#graphics-panel input[type=checkbox] { width: 24px; height: 24px; accent-color: #f1d9a4; }
+#graphics-panel output { min-width: 38px; text-align: right; font-size: 12px; }
+body.touch .touch-top { top: max(66px, calc(env(safe-area-inset-top) + 54px)); }
+html[lang=zh-CN] #spells .name { letter-spacing: .12em; }
+@media (orientation: portrait) { body.touch .player-tools { top: max(90px, calc(env(safe-area-inset-top) + 78px)); } body.touch .touch-top { top: max(145px, calc(env(safe-area-inset-top) + 133px)); } body.touch #graphics-panel { top: max(145px, calc(env(safe-area-inset-top) + 133px)); max-height: calc(100dvh - 170px); } }
