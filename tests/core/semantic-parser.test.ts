@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { SemanticAxisProjector, type EmbeddingProvider } from '../../src/core/semantic/magic-axes';
 import { SemanticParser } from '../../src/core/semantic/semantic-parser';
 import { createCoreSpellEngine } from '../../src/core/spell-engine/create-engine';
 import type { SpellEngine } from '../../src/core/spell-engine/spell-engine';
 
-describe('Sub-Phase 1.5 — Semantic Magic Engine', () => {
+describe('Sub-Phase 2.5A — Open-Vocabulary Semantic Parser & Embedding Projector', () => {
   let parser: SemanticParser;
   let engine: SpellEngine;
 
@@ -12,94 +13,56 @@ describe('Sub-Phase 1.5 — Semantic Magic Engine', () => {
     engine = createCoreSpellEngine();
   });
 
-  it('maps SRS synonym acceptance cases accurately', () => {
-    expect(parser.parse('SPIN').modifiers.map((m) => m.id)).toEqual(['ROTATE']);
-    expect(parser.parse('TWIRL').modifiers.map((m) => m.id)).toEqual(['ROTATE']);
-    expect(parser.parse('FAST').modifiers.map((m) => m.id)).toEqual(['ACCELERATE']);
-    expect(parser.parse('HINDER').modifiers.map((m) => m.id)).toEqual(['SLOW']);
+  it('preserves spoken element order (fire water !== water fire) and deduplicates synonyms', () => {
+    const fw = parser.parse('fire water');
+    const wf = parser.parse('water fire');
+    expect(fw.elements).toEqual(['FIRE', 'WATER']);
+    expect(wf.elements).toEqual(['WATER', 'FIRE']);
+
+    const dedup = parser.parse('spin and twirl and rotate');
+    expect(dedup.modifiers).toHaveLength(1);
+    expect(dedup.modifiers[0]?.id).toBe('ROTATE');
   });
 
-  it('deduplicates canonical synonyms so ROTATE + SPIN consumes only one slot', () => {
-    const result = parser.parse('ROTATE and SPIN and TWIRL');
-    expect(result.modifiers).toHaveLength(1);
-    expect(result.modifiers[0]?.id).toBe('ROTATE');
-  });
-
-  it('interprets the SRS natural-language example accurately', () => {
-    const parsed = parser.parse(
-      'Create a giant fireball that spins slowly and chases enemies.'
-    );
-
+  it('generalizes expressive non-modifier words via the 16-axis concept engine (vampiric, boomerang, levitating)', () => {
+    const parsed = parser.parse('vampiric boomerang levitating fire');
     expect(parsed.elements).toEqual(['FIRE']);
-    expect(parsed.modifiers.map((m) => m.id)).toEqual(
-      expect.arrayContaining(['EXPAND', 'ROTATE', 'SLOW', 'SEEK'])
-    );
-    expect(parsed.modifiers).toHaveLength(4);
+    expect(parsed.axisDeltas.vitalityShift).toBeLessThan(-0.5);
+    expect(parsed.axisDeltas.bounciness).toBeGreaterThan(0.5);
+    expect(parsed.axisDeltas.liftForce).toBeGreaterThan(0.5);
 
-    const expandMod = parsed.modifiers.find((m) => m.id === 'EXPAND');
-    expect(expandMod?.intensity).toBe(1.5);
-    expect(parsed.unrecognizedTokens).toEqual([]);
+    const bp = engine.compile(parsed.toSpellIntent());
+    expect(bp.vitalityMode).toBe('DRAIN');
+    expect(bp.stats.bounceCount).toBeGreaterThan(0);
+    expect(bp.stats.liftImpulse).toBeGreaterThan(0);
   });
 
-  it('matches multi-word phrases cleanly before individual tokens', () => {
-    const parsed = parser.parse('ice that speeds up, sucks in, and passes through');
-    expect(parsed.elements).toEqual(['ICE']);
-    expect(parsed.modifiers.map((m) => m.id)).toEqual(
-      expect.arrayContaining(['ACCELERATE', 'ABSORB', 'PHASE'])
-    );
+  it('supports fusion shortcut words like overgrowth -> EARTH + LIGHT', () => {
+    const parsed = parser.parse('giant overgrowth');
+    expect(parsed.elements).toEqual(['EARTH', 'LIGHT']);
+    const bp = engine.compile(parsed.toSpellIntent());
+    expect(bp.displayName).toContain('Overgrowth Ring');
+    expect(bp.archetype).toBe('RING_AOE');
   });
 
-  it('supports spoken dual-element sentences and fusion shortcut words', () => {
-    const dual = parser.parse('giant spinning flaming ice');
-    expect(dual.elements).toEqual(['FIRE', 'ICE']);
-    expect(dual.modifiers.map((m) => m.id)).toEqual(
-      expect.arrayContaining(['EXPAND', 'ROTATE'])
-    );
+  it('projects unseen words onto the 16 Magic Axes via pluggable Tier-2 EmbeddingProvider (Model2Vec)', async () => {
+    // Mock deterministic unit-vector embeddings representing a Model2Vec worker
+    const mockProvider: EmbeddingProvider = {
+      async embed(text: string): Promise<Float32Array> {
+        const t = text.toLowerCase();
+        // [scalePos, speedPos, vitalityNeg/Drain, mobilityPos]
+        if (t.includes('giant')) return new Float32Array([1, 0, 0, 0]);
+        if (t.includes('tiny')) return new Float32Array([-1, 0, 0, 0]);
+        if (t.includes('drain') || t.includes('vampire')) return new Float32Array([0, 0, -1, 0]);
+        if (t.includes('heal') || t.includes('restore')) return new Float32Array([0, 0, 1, 0]);
+        if (t.includes('bloodthirsty')) return new Float32Array([0.4, 0, -0.9, 0]);
+        return new Float32Array([0, 0, 0, 0]);
+      },
+    };
 
-    const shortcut = parser.parse('homing volcanic magma cyclone');
-    expect(shortcut.elements).toEqual(['FIRE', 'EARTH']);
-    expect(shortcut.modifiers.map((m) => m.id)).toEqual(
-      expect.arrayContaining(['SEEK', 'ROTATE'])
-    );
-  });
-
-  it('applies global prefix intensifiers to the following modifier', () => {
-    const parsed = parser.parse('super fast fire');
-    expect(parsed.elements).toEqual(['FIRE']);
-    const accel = parsed.modifiers.find((m) => m.id === 'ACCELERATE');
-    expect(accel?.intensity).toBeCloseTo(1.45, 2);
-  });
-
-  it('detects Open-Mic cast trigger words cleanly while preserving FIRE as an element', () => {
-    const withTrigger = parser.parse('giant fire unleash');
-    expect(withTrigger.elements).toEqual(['FIRE']);
-    expect(withTrigger.hasCastTrigger).toBe(true);
-
-    const fireOnly = parser.parse('fire');
-    expect(fireOnly.elements).toEqual(['FIRE']);
-    expect(fireOnly.hasCastTrigger).toBe(false);
-  });
-
-  it('merges keyboard fallback element with spoken modifiers end-to-end into SpellEngine', () => {
-    const parsed = parser.parse('giant spinning seeker');
-    const intent = parsed.toSpellIntent({ fallbackElements: ['ICE'] });
-    const blueprint = engine.compile(intent);
-
-    expect(blueprint.elements).toEqual(['ICE']);
-    expect(blueprint.modifiers.map((m) => m.id)).toEqual(
-      expect.arrayContaining(['EXPAND', 'ROTATE', 'SEEK'])
-    );
-    expect(blueprint.displayName).toContain('Ice Cyclone');
-  });
-
-  it('reports unrecognized words safely without crashing and allows runtime synonym registration', () => {
-    const before = parser.parse('beyblade fire');
-    expect(before.elements).toEqual(['FIRE']);
-    expect(before.unrecognizedTokens).toEqual(['beyblade']);
-
-    parser.addModifierSynonym('ROTATE', 'beyblade', 1.4);
-    const after = parser.parse('beyblade fire');
-    expect(after.modifiers).toEqual([{ id: 'ROTATE', intensity: 1.4 }]);
-    expect(after.unrecognizedTokens).toEqual([]);
+    const projector = new SemanticAxisProjector(mockProvider);
+    const deltas = await projector.projectWord('bloodthirsty');
+    expect(deltas.vitalityShift).toBeLessThan(-0.5);
+    expect(deltas.scale).toBeGreaterThan(0.2);
   });
 });

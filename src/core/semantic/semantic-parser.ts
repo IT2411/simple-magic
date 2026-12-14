@@ -3,15 +3,21 @@ import type {
   CanonicalModifierInstance,
   ElementId,
   InputMode,
+  MagicAxisVector,
   ModifierId,
   RawSpellIntent,
 } from '../types';
 import type { SemanticLexicon } from './lexicon-types';
+import {
+  createZeroAxisVector,
+  mergeAxisDeltas,
+  OPEN_CONCEPT_AXES,
+} from './magic-axes';
 import { getCandidateLemmas, normalizeText, tokenize } from './text-normalizer';
 
 export interface MatchedSemanticToken {
   readonly rawText: string;
-  readonly kind: 'ELEMENT' | 'FUSION' | 'MODIFIER' | 'TRIGGER';
+  readonly kind: 'ELEMENT' | 'FUSION' | 'MODIFIER' | 'CONCEPT_AXIS' | 'TRIGGER';
   readonly canonicalId: string;
   readonly intensity?: number;
 }
@@ -20,12 +26,14 @@ export interface SemanticParseResult {
   readonly normalizedText: string;
   readonly elements: readonly ElementId[];
   readonly modifiers: readonly CanonicalModifierInstance[];
+  readonly axisDeltas: Readonly<MagicAxisVector>;
   readonly matchedTokens: readonly MatchedSemanticToken[];
   readonly unrecognizedTokens: readonly string[];
   readonly hasCastTrigger: boolean;
   toSpellIntent(options?: {
     fallbackElements?: readonly ElementId[];
     extraModifiers?: readonly CanonicalModifierInstance[];
+    extraAxisDeltas?: Partial<MagicAxisVector>;
     sourceMode?: InputMode;
     seed?: number;
   }): RawSpellIntent;
@@ -48,12 +56,16 @@ export class SemanticParser {
   private readonly elementWordMap = new Map<string, ElementId>();
   private readonly fusionShortcutMap = new Map<string, readonly [ElementId, ElementId]>();
   private readonly modifierWordMap = new Map<string, ModifierLookupEntry>();
+  private readonly conceptAxisMap = new Map<string, Partial<MagicAxisVector>>();
   private readonly phraseRules: PhraseRule[] = [];
   private readonly globalIntensifiers = new Map<string, number>();
   private readonly castTriggers = new Set<string>();
   private readonly stopWords = new Set<string>();
 
   public constructor(lexicon: SemanticLexicon = defaultEnglishLexicon) {
+    for (const [concept, deltas] of Object.entries(OPEN_CONCEPT_AXES)) {
+      this.conceptAxisMap.set(normalizeText(concept), deltas);
+    }
     this.loadLexicon(lexicon);
   }
 
@@ -90,25 +102,17 @@ export class SemanticParser {
 
     for (const [modifierId, entry] of Object.entries(lexicon.modifiers)) {
       const normalizedId = modifierId.toUpperCase();
-      this.modifierWordMap.set(normalizedId.toLowerCase(), {
-        id: normalizedId,
-        intensity: 1.0,
-      });
+      this.modifierWordMap.set(normalizedId.toLowerCase(), { id: normalizedId, intensity: 1.0 });
 
       for (const word of entry.words) {
-        this.modifierWordMap.set(normalizeText(word), {
-          id: normalizedId,
-          intensity: 1.0,
-        });
+        this.modifierWordMap.set(normalizeText(word), { id: normalizedId, intensity: 1.0 });
       }
-
       for (const [boosterWord, boostIntensity] of Object.entries(entry.intensityBoosters ?? {})) {
         this.modifierWordMap.set(normalizeText(boosterWord), {
           id: normalizedId,
           intensity: boostIntensity,
         });
       }
-
       for (const phrase of entry.phrases ?? []) {
         const phraseTokens = tokenize(normalizeText(phrase));
         if (phraseTokens.length >= 2) {
@@ -121,25 +125,19 @@ export class SemanticParser {
       }
     }
 
-    // Match longest multi-word phrases first for deterministic precedence
     this.phraseRules.sort((a, b) => b.tokens.length - a.tokens.length);
 
     for (const [word, boost] of Object.entries(lexicon.globalIntensifiers)) {
       this.globalIntensifiers.set(normalizeText(word), boost);
     }
-
     for (const trigger of lexicon.castTriggers) {
       this.castTriggers.add(normalizeText(trigger));
     }
-
     for (const stop of lexicon.stopWords) {
       this.stopWords.add(normalizeText(stop));
     }
   }
 
-  /**
-   * Runtime extensibility hooks: add new synonyms without changing core code.
-   */
   public addElementSynonym(elementId: ElementId, synonym: string): void {
     this.elementWordMap.set(normalizeText(synonym), elementId.toUpperCase());
   }
@@ -151,22 +149,30 @@ export class SemanticParser {
     });
   }
 
+  /**
+   * Registers any generalized word (from user mods or Tier-2 Model2Vec projection)
+   * directly into the continuous 16-axis semantic space.
+   */
+  public addConceptAxes(word: string, deltas: Partial<MagicAxisVector>): void {
+    this.conceptAxisMap.set(normalizeText(word), deltas);
+  }
+
   public parse(rawInput: string): SemanticParseResult {
     const normalizedText = normalizeText(rawInput);
     const tokens = tokenize(normalizedText);
 
     const elements: ElementId[] = [];
-    const seenElements = new Set<string>();
     const modifierMap = new Map<string, CanonicalModifierInstance>();
+    let axisDeltas = createZeroAxisVector();
     const matchedTokens: MatchedSemanticToken[] = [];
     const unrecognizedTokens: string[] = [];
 
     let hasCastTrigger = false;
     let pendingIntensityBoost = 0;
 
+    // Preserve exact order & allow intentional X + X (e.g. "fire fire") up to 2 elements
     const addElement = (id: ElementId): void => {
-      if (seenElements.has(id) || elements.length >= 2) return;
-      seenElements.add(id);
+      if (elements.length >= 2) return;
       elements.push(id);
     };
 
@@ -186,17 +192,12 @@ export class SemanticParser {
 
     let idx = 0;
     while (idx < tokens.length) {
-      // 1. Check multi-word phrase rules first
       const phraseMatch = this.matchPhraseAt(tokens, idx);
       if (phraseMatch) {
         const rawText = tokens.slice(idx, idx + phraseMatch.tokens.length).join(' ');
         if (phraseMatch.kind === 'ELEMENT') {
           addElement(phraseMatch.canonicalId);
-          matchedTokens.push({
-            rawText,
-            kind: 'ELEMENT',
-            canonicalId: phraseMatch.canonicalId,
-          });
+          matchedTokens.push({ rawText, kind: 'ELEMENT', canonicalId: phraseMatch.canonicalId });
         } else {
           const appliedIntensity = addModifier(phraseMatch.canonicalId, 1.0);
           matchedTokens.push({
@@ -216,7 +217,6 @@ export class SemanticParser {
         continue;
       }
 
-      // 2. Check global prefix intensifiers (e.g., "super", "very", "mega")
       const globalBoost = this.globalIntensifiers.get(token);
       if (globalBoost !== undefined) {
         pendingIntensityBoost = Math.min(0.8, pendingIntensityBoost + globalBoost);
@@ -224,7 +224,6 @@ export class SemanticParser {
         continue;
       }
 
-      // 3. Check cast triggers (e.g., "cast", "unleash", "strike")
       if (this.castTriggers.has(token)) {
         hasCastTrigger = true;
         matchedTokens.push({ rawText: token, kind: 'TRIGGER', canonicalId: token.toUpperCase() });
@@ -234,7 +233,6 @@ export class SemanticParser {
 
       const candidates = getCandidateLemmas(token);
 
-      // 4. Check dual-element fusion shortcuts (e.g., "magma", "lava", "blizzard")
       const fusionHit = this.findFusionShortcut(candidates);
       if (fusionHit) {
         addElement(fusionHit[0]);
@@ -242,16 +240,13 @@ export class SemanticParser {
         matchedTokens.push({
           rawText: token,
           kind: 'FUSION',
-          canonicalId: `${fusionHit[0]}+${fusionHit[1]}`,
+          canonicalId: `${fusionHit[0]}>${fusionHit[1]}`,
         });
         idx += 1;
         continue;
       }
 
-      // 5. Check element & modifier word dictionaries (supporting compound matches cleanly)
       const elementHit = this.findElementWord(candidates);
-      const modifierHit = this.findModifierWord(candidates);
-
       if (elementHit) {
         addElement(elementHit);
         matchedTokens.push({ rawText: token, kind: 'ELEMENT', canonicalId: elementHit });
@@ -259,6 +254,7 @@ export class SemanticParser {
         continue;
       }
 
+      const modifierHit = this.findModifierWord(candidates);
       if (modifierHit) {
         const appliedIntensity = addModifier(modifierHit.id, modifierHit.intensity);
         matchedTokens.push({
@@ -271,7 +267,25 @@ export class SemanticParser {
         continue;
       }
 
-      // 6. Ignore grammar filler / stop words; record genuinely unknown words
+      // Open-vocabulary 16-axis concept lookup (generalizes words beyond the 14 modifiers!)
+      const conceptHit = this.findConceptAxes(candidates);
+      if (conceptHit) {
+        const scaleMult = 1 + pendingIntensityBoost;
+        pendingIntensityBoost = 0;
+        const scaled: Partial<MagicAxisVector> = {};
+        for (const [k, v] of Object.entries(conceptHit) as [keyof MagicAxisVector, number][]) {
+          scaled[k] = v * scaleMult;
+        }
+        axisDeltas = mergeAxisDeltas(axisDeltas, scaled);
+        matchedTokens.push({
+          rawText: token,
+          kind: 'CONCEPT_AXIS',
+          canonicalId: token.toUpperCase(),
+        });
+        idx += 1;
+        continue;
+      }
+
       if (!this.stopWords.has(token)) {
         unrecognizedTokens.push(token);
       }
@@ -285,19 +299,19 @@ export class SemanticParser {
       normalizedText,
       elements,
       modifiers,
+      axisDeltas,
       matchedTokens,
       unrecognizedTokens,
       hasCastTrigger,
       toSpellIntent(options = {}): RawSpellIntent {
         const mergedElements =
           elements.length > 0 ? elements : (options.fallbackElements ?? []);
-        const mergedModifiers = [
-          ...(options.extraModifiers ?? []),
-          ...modifiers,
-        ];
+        const mergedModifiers = [...(options.extraModifiers ?? []), ...modifiers];
+        const mergedAxes = mergeAxisDeltas(axisDeltas, options.extraAxisDeltas);
         return {
           elements: mergedElements,
           modifiers: mergedModifiers,
+          axisDeltas: mergedAxes,
           sourceMode: options.sourceMode ?? 'INCANTATION',
           rawInput,
           seed: options.seed,
@@ -313,44 +327,43 @@ export class SemanticParser {
       for (let i = 0; i < rule.tokens.length; i++) {
         const expected = rule.tokens[i];
         const actual = tokens[startIndex + i];
-        if (!expected || !actual) {
-          allMatch = false;
-          break;
-        }
-        const lemmas = getCandidateLemmas(actual);
-        if (!lemmas.includes(expected)) {
+        if (!expected || !actual || !getCandidateLemmas(actual).includes(expected)) {
           allMatch = false;
           break;
         }
       }
-      if (allMatch) {
-        return rule;
-      }
+      if (allMatch) return rule;
     }
     return undefined;
   }
 
-  private findFusionShortcut(
-    candidates: readonly string[]
-  ): readonly [ElementId, ElementId] | undefined {
-    for (const candidate of candidates) {
-      const hit = this.fusionShortcutMap.get(candidate);
+  private findFusionShortcut(candidates: readonly string[]): readonly [ElementId, ElementId] | undefined {
+    for (const c of candidates) {
+      const hit = this.fusionShortcutMap.get(c);
       if (hit) return hit;
     }
     return undefined;
   }
 
   private findElementWord(candidates: readonly string[]): ElementId | undefined {
-    for (const candidate of candidates) {
-      const hit = this.elementWordMap.get(candidate);
+    for (const c of candidates) {
+      const hit = this.elementWordMap.get(c);
       if (hit) return hit;
     }
     return undefined;
   }
 
   private findModifierWord(candidates: readonly string[]): ModifierLookupEntry | undefined {
-    for (const candidate of candidates) {
-      const hit = this.modifierWordMap.get(candidate);
+    for (const c of candidates) {
+      const hit = this.modifierWordMap.get(c);
+      if (hit) return hit;
+    }
+    return undefined;
+  }
+
+  private findConceptAxes(candidates: readonly string[]): Partial<MagicAxisVector> | undefined {
+    for (const c of candidates) {
+      const hit = this.conceptAxisMap.get(c);
       if (hit) return hit;
     }
     return undefined;

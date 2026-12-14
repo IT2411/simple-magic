@@ -29,7 +29,7 @@ function createBaseStats(): CompiledSpellStats {
     delaySeconds: 0,
     pullForce: 0,
     absorbRadius: 0,
-    phaseDuration: 0,
+    phaseDuration: 0, healAmount: 0, drainAmount: 0, liftImpulse: 0,
   };
 }
 
@@ -37,9 +37,13 @@ function createMockEntity(stats: CompiledSpellStats): SpellEntityState {
   const blueprint: SpellBlueprint = {
     id: 'test-spell',
     displayName: 'Test Fire',
-    elements: ['FIRE'],
-    originalElements: ['FIRE'],
-    fusionId: null,
+    elements: ['FIRE', 'FIRE'],
+    originalElements: ['FIRE', 'FIRE'],
+    matrixEntryId: 'INFERNO_NOVA',
+    archetype: 'NOVA',
+    vitalityMode: 'DAMAGE',
+    fusionId: 'INFERNO_NOVA',
+    axes: { scale: 0, speed: 0, spin: 0, homing: 0, radialForce: 0, liftForce: 0, multiplicity: 0, fragmentation: 0, penetration: 0, bounciness: 0, delay: 0, duration: 0, vitalityShift: 0, shielding: 0, mobility: 0, polarityFlip: 0 },
     modifiers: [],
     hybrids: [],
     stats,

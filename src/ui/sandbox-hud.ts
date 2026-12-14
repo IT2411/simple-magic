@@ -20,14 +20,14 @@ export interface SandboxHudCallbacks {
 }
 
 const ELEMENT_HOTKEYS: readonly ElementId[] = [
-  'SUN',
   'FIRE',
-  'ICE',
+  'WATER',
   'WIND',
-  'STORM',
-  'VOID',
-  'LIFE',
   'EARTH',
+  'LIGHT',
+  'DARK',
+  'TIME',
+  'SPACE',
 ];
 
 const QUALITY_CYCLE: readonly QualityPreset[] = ['LOW', 'MEDIUM', 'HIGH'];
@@ -314,7 +314,7 @@ export class SandboxHud {
     this.callbacks.onPreviewColorChange(blueprint.vfx.primaryColor);
 
     this.runeStripEl.innerHTML = '';
-    const badges: string[] = [
+    const badges: string[] = [`${blueprint.archetype}`, `${blueprint.vitalityMode}`,
       ...blueprint.elements,
       ...(blueprint.fusionId ? [`FUSION:${blueprint.fusionId}`] : []),
       ...blueprint.modifiers.map((m) => m.id),

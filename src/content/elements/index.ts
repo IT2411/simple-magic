@@ -1,23 +1,23 @@
 import type { ElementRegistry } from '../../core/registries/element-registry';
 import type { ElementDefinition } from '../../core/types';
+import { DARK_ELEMENT } from './dark';
 import { EARTH_ELEMENT } from './earth';
 import { FIRE_ELEMENT } from './fire';
-import { ICE_ELEMENT } from './ice';
-import { LIFE_ELEMENT } from './life';
-import { STORM_ELEMENT } from './storm';
-import { SUN_ELEMENT } from './sun';
-import { VOID_ELEMENT } from './void';
+import { LIGHT_ELEMENT } from './light';
+import { SPACE_ELEMENT } from './space';
+import { TIME_ELEMENT } from './time';
+import { WATER_ELEMENT } from './water';
 import { WIND_ELEMENT } from './wind';
 
 export const CORE_ELEMENTS: readonly ElementDefinition[] = [
-  SUN_ELEMENT,
   FIRE_ELEMENT,
-  ICE_ELEMENT,
+  WATER_ELEMENT,
   WIND_ELEMENT,
-  STORM_ELEMENT,
-  VOID_ELEMENT,
-  LIFE_ELEMENT,
   EARTH_ELEMENT,
+  LIGHT_ELEMENT,
+  DARK_ELEMENT,
+  TIME_ELEMENT,
+  SPACE_ELEMENT,
 ];
 
 export function registerCoreElements(registry: ElementRegistry): void {
@@ -25,12 +25,12 @@ export function registerCoreElements(registry: ElementRegistry): void {
 }
 
 export {
+  DARK_ELEMENT,
   EARTH_ELEMENT,
   FIRE_ELEMENT,
-  ICE_ELEMENT,
-  LIFE_ELEMENT,
-  STORM_ELEMENT,
-  SUN_ELEMENT,
-  VOID_ELEMENT,
+  LIGHT_ELEMENT,
+  SPACE_ELEMENT,
+  TIME_ELEMENT,
+  WATER_ELEMENT,
   WIND_ELEMENT,
 };

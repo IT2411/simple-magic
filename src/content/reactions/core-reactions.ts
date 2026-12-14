@@ -4,7 +4,7 @@ export const CORE_REACTIONS: readonly ReactionDefinition[] = [
   {
     id: 'STEAM_EXPLOSION',
     displayName: 'Steam Explosion',
-    requiredTags: ['BURNING', 'FROZEN'],
+    requiredTags: ['BURNING', 'WET'],
     resultEffect: 'STEAM_BLAST',
     bonusDamage: 16,
     radiusMultiplier: 1.5,

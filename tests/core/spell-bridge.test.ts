@@ -62,7 +62,7 @@ describe('Sub-Phase 2.3 — Small Magic Destructible World SpellBridge', () => {
 
     const bridge = new SpellBridge({ sim, vfx, audio, world });
     const fire = engine.compile({ elements: ['FIRE'], modifiers: [], sourceMode: 'INCANTATION' });
-    const ice = engine.compile({ elements: ['ICE'], modifiers: [], sourceMode: 'INCANTATION' });
+    const ice = engine.compile({ elements: ['WATER'], modifiers: [], sourceMode: 'INCANTATION' });
 
     bridge.cast(fire, { x: -5, y: 0.9, z: 0 }, { x: 0, y: -1, z: 0 });
     bridge.cast(ice, { x: 5, y: 0.9, z: 0 }, { x: 0, y: -1, z: 0 });
@@ -92,7 +92,7 @@ describe('Sub-Phase 2.3 — Small Magic Destructible World SpellBridge', () => {
 
     const bridge = new SpellBridge({ sim, vfx, audio, world });
     const voidCollapse = engine.compile({
-      elements: ['VOID'],
+      elements: ['DARK'],
       modifiers: [{ id: 'COLLAPSE', intensity: 1.0 }],
       sourceMode: 'SEAL_WEAVING',
     });

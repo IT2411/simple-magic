@@ -535,7 +535,7 @@ export class SpellVfxRenderer {
         bodyGroup.add(outerPlume, innerPlume);
         break;
       }
-      case 'ICE': {
+      case 'WATER': {
         alignToVelocity = true;
         // 3-spike jagged crystalline icicle lance cluster
         const iceMat = this.createMagicShader(primaryColor, secondaryColor, coreColor, 2, 0.08, false);
@@ -557,13 +557,13 @@ export class SpellVfxRenderer {
         addWindRibbons(primaryColor, 4);
         break;
       }
-      case 'STORM': {
+      case 'SPACE': {
         // Pure crackling 3D jagged lightning bolts + tiny electric spark core
         addLightning(coreColor);
         addWindRibbons(primaryColor, 2);
         break;
       }
-      case 'VOID': {
+      case 'DARK': {
         // Dark event horizon + tilted luminous accretion disk
         const voidMat = this.createMagicShader(primaryColor, secondaryColor, coreColor, 1, 0.22, false);
         shaderMats.push(voidMat);
@@ -582,7 +582,7 @@ export class SpellVfxRenderer {
         bodyGroup.add(core, disk);
         break;
       }
-      case 'SUN': {
+      case 'LIGHT': {
         // Blazing starburst cross-flares (3 intersecting light beams)
         for (let i = 0; i < 3; i++) {
           const flareMat = new THREE.MeshBasicMaterial({
@@ -605,7 +605,7 @@ export class SpellVfxRenderer {
         bodyGroup.add(heart);
         break;
       }
-      case 'LIFE': {
+      case 'TIME': {
         // Swirling cluster of organic glowing petals/vines
         const lifeMat = this.createMagicShader(primaryColor, secondaryColor, coreColor, 0, 0.16, false);
         shaderMats.push(lifeMat);

@@ -157,7 +157,7 @@ export class SpellBridge {
       }
       if (blueprint.tags.includes('BURNING') || blueprint.tags.includes('HEAT')) {
         this.world.markGround?.(point.x, point.z, blastRadius * 0.95, 'SCORCH');
-      } else if (blueprint.tags.includes('FROZEN')) {
+      } else if (blueprint.tags.includes('FROZEN') || blueprint.tags.includes('COLD')) {
         this.world.markGround?.(point.x, point.z, blastRadius * 0.95, 'FROST');
       }
       this.audio.playSpellImpact(blueprint, forceImpulse);

@@ -38,7 +38,7 @@ describe('Sub-Phase 2.1 — Deterministic SpellSimulation Runtime', () => {
   it('executes MULTIPLY fan spawns and obeys LOW quality entity budget cap', () => {
     const lowSim = new SpellSimulation(engine, { qualityPreset: 'LOW', maxActiveEntities: 5 });
     const volley = engine.compile({
-      elements: ['ICE'],
+      elements: ['WATER'],
       modifiers: [{ id: 'MULTIPLY', intensity: 1.5 }],
       sourceMode: 'SEAL_WEAVING',
     });
@@ -67,7 +67,7 @@ describe('Sub-Phase 2.1 — Deterministic SpellSimulation Runtime', () => {
 
   it('lets PHASE spells pass cleanly through destructible obstacles while phaseRemaining > 0', () => {
     const phasing = engine.compile({
-      elements: ['STORM'],
+      elements: ['SPACE'],
       modifiers: [{ id: 'PHASE', intensity: 1.0 }],
       sourceMode: 'INCANTATION',
     });
@@ -93,7 +93,7 @@ describe('Sub-Phase 2.1 — Deterministic SpellSimulation Runtime', () => {
 
   it('triggers STEAM_EXPLOSION reaction when a FIRE spell and an ICE spell collide mid-air', () => {
     const fire = engine.compile({ elements: ['FIRE'], modifiers: [], sourceMode: 'SEAL_WEAVING' });
-    const ice = engine.compile({ elements: ['ICE'], modifiers: [], sourceMode: 'INCANTATION' });
+    const ice = engine.compile({ elements: ['WATER'], modifiers: [], sourceMode: 'INCANTATION' });
 
     sim.spawnSpell(fire, { x: -0.5, y: 4, z: 0 }, { x: 1, y: 0, z: 0 });
     sim.spawnSpell(ice, { x: 0.5, y: 4, z: 0 }, { x: -1, y: 0, z: 0 });
@@ -107,7 +107,7 @@ describe('Sub-Phase 2.1 — Deterministic SpellSimulation Runtime', () => {
 
   it('handles DELAY release and SHATTER expiry fragments automatically', () => {
     const delayedShatter = engine.compile({
-      elements: ['ICE'],
+      elements: ['WATER'],
       modifiers: [
         { id: 'DELAY', intensity: 1.0 },
         { id: 'SHATTER', intensity: 1.0 },

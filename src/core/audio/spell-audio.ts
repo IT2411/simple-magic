@@ -204,7 +204,7 @@ export class SpellAudioEngine {
         this.playTone(ctx, now, 'sine', 120 / sizeWeight, 58, 0.32 * sizeWeight, 0.26 * vol);
         break;
       }
-      case 'ICE': {
+      case 'WATER': {
         // Crisp crystalline chime + high frosty hiss
         this.playTone(ctx, now, 'triangle', 1320 * pitchScale, 980 * pitchScale, 0.28, 0.16 * vol);
         this.playTone(ctx, now, 'sine', 1980 * pitchScale, 1650 * pitchScale, 0.22, 0.12 * vol);
@@ -216,26 +216,26 @@ export class SpellAudioEngine {
         this.playFilteredNoise(ctx, now, 'bandpass', 260, 1450 * pitchScale, 0.45 * sizeWeight, 0.38 * vol, 2.8);
         break;
       }
-      case 'STORM': {
+      case 'SPACE': {
         // Sharp electrical crack + low thunder roll
         this.playFilteredNoise(ctx, now, 'highpass', 1800, 5400, 0.14, 0.34 * vol, 0.8);
         this.playTone(ctx, now, 'sawtooth', 420 * pitchScale, 95, 0.16, 0.15 * vol);
         this.playTone(ctx, now, 'sine', 90, 38, 0.42, 0.26 * vol);
         break;
       }
-      case 'VOID': {
+      case 'DARK': {
         // Deep descending gravity hum + eerie sub-vibration
         this.playTone(ctx, now, 'sine', 145 / sizeWeight, 42, 0.55 * sizeWeight, 0.36 * vol);
         this.playTone(ctx, now, 'triangle', 151 / sizeWeight, 45, 0.52 * sizeWeight, 0.18 * vol);
         break;
       }
-      case 'SUN': {
+      case 'LIGHT': {
         // Radiant shimmering harmonic swell
         this.playTone(ctx, now, 'sine', 520 * pitchScale, 680 * pitchScale, 0.36, 0.18 * vol);
         this.playTone(ctx, now, 'triangle', 780 * pitchScale, 1020 * pitchScale, 0.3, 0.1 * vol);
         break;
       }
-      case 'LIFE': {
+      case 'TIME': {
         // Soft organic airy bloom
         this.playTone(ctx, now, 'sine', 392 * pitchScale, 523 * pitchScale, 0.38, 0.18 * vol);
         this.playFilteredNoise(ctx, now, 'bandpass', 1200, 2200, 0.3, 0.12 * vol, 3.0);

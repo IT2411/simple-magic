@@ -9,7 +9,7 @@ describe('Sub-Phase 1.1 Bootstrap', () => {
 
   it('supports dual-element extensible spell intents at the type level', () => {
     const intent: RawSpellIntent = {
-      elements: ['FIRE', 'ICE'],
+      elements: ['FIRE', 'WATER'],
       modifiers: [
         { id: 'EXPAND', intensity: 1.5 },
         { id: 'ROTATE', intensity: 1.0 },

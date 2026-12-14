@@ -10,7 +10,7 @@ describe('Sub-Phase 2.3 — Procedural Web Audio & GLSL Three.js VFX', () => {
     const engine = createCoreSpellEngine();
     const audio = new SpellAudioEngine();
     const spell = engine.compile({
-      elements: ['FIRE', 'ICE'],
+      elements: ['FIRE', 'WATER'],
       modifiers: [{ id: 'ROTATE', intensity: 1.0 }],
       sourceMode: 'INCANTATION',
     });
@@ -83,7 +83,7 @@ describe('Sub-Phase 2.4 — All 8 Non-Orb Elemental Visuals & Layered Audio', ()
     const vfx = new SpellVfxRenderer(scene, 'MEDIUM');
     const audio = new SpellAudioEngine();
 
-    const elements = ['SUN', 'FIRE', 'ICE', 'WIND', 'STORM', 'VOID', 'LIFE', 'EARTH'] as const;
+    const elements = ['LIGHT', 'FIRE', 'WATER', 'WIND', 'SPACE', 'DARK', 'TIME', 'EARTH'] as const;
     for (let i = 0; i < elements.length; i++) {
       const el = elements[i]!;
       const spell = engine.compile({
