@@ -1,19 +1,46 @@
-export const ENGINE_VERSION = '0.1.0';
+import { SemanticParser } from './core/semantic/semantic-parser';
+import { createCoreSpellEngine } from './core/spell-engine/create-engine';
+import { SandboxHud } from './ui/sandbox-hud';
+import { MeadowHost } from './world/meadow-host';
 
-function bootstrap(): void {
+export const ENGINE_VERSION = '0.2.0';
+
+async function bootstrap(): Promise<void> {
   const root = document.getElementById('app');
   if (!root) return;
 
-  root.innerHTML = `
-    <main style="display:grid;place-items:center;min-height:100vh;text-align:center;padding:2rem;">
-      <div>
-        <h1 style="margin:0 0 0.5rem;font-size:2rem;letter-spacing:0.06em;">SIMPLE MAGIC</h1>
-        <p style="margin:0;opacity:0.75;">Core Engine v${ENGINE_VERSION} — Phase 1.1 Ready</p>
-      </div>
-    </main>
-  `;
+  root.innerHTML = '';
+  root.style.cssText = 'position:fixed;inset:0;overflow:hidden;background:#0e1018;';
+
+  const engine = createCoreSpellEngine();
+  const parser = new SemanticParser();
+
+  let hud: SandboxHud | null = null;
+
+  const host = new MeadowHost(root, engine, {
+    onStatus: (msg) => hud?.setStatus(msg),
+    onFpsUpdate: (fps, activeSpells) => hud?.setFps(fps, activeSpells),
+    onReaction: (name) => hud?.showToast(`Elemental Reaction: ${name}!`),
+  });
+
+  hud = new SandboxHud(root, engine, parser, {
+    onCastBlueprint: (bp) => host.castSpell(bp),
+    onPreviewColorChange: (hex) => host.setPreviewColor(hex),
+    onSealChime: (idx) => host.audioEngine.playSealChime(idx),
+    onResetMeadow: () => host.resetMeadow(),
+    onQualityChange: (preset) => host.setQualityPreset(preset),
+    onToggleMute: () => {
+      const next = !host.audioEngine.isMuted;
+      host.audioEngine.setMuted(next);
+      return next;
+    },
+    onTextInputFocusChange: (focused) => host.setInputBlocked(focused),
+    onRequestPointerLock: () => host.requestPointerLock(),
+  });
+
+  await host.init();
 }
 
 if (typeof document !== 'undefined') {
-  bootstrap();
+  void bootstrap();
 }
