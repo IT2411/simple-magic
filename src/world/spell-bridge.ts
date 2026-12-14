@@ -146,7 +146,7 @@ export class SpellBridge {
 
     // Shatter buildings AND topple nearby trees!
     this.world.blast(this.scratchPoint, blastRadius, blastPower);
-    this.world.flatten(this.scratchPoint, blastRadius * 1.15);
+    this.world.flatten(this.scratchPoint, blastRadius * 1.65);
 
     if (blueprint) {
       if (blueprint.tags.includes('HEAVY') || blueprint.tags.includes('PHYSICAL')) {

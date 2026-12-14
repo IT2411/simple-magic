@@ -390,6 +390,15 @@ export class MeadowHost {
     this.feet.x += dirX * speed * dt;
     this.feet.z += dirZ * speed * dt;
 
+    // Keep wizard inside the lush meadow valley so grass always renders and mountains stay scenic
+    const VALLEY_RADIUS = 82;
+    const distFromCenter = Math.hypot(this.feet.x, this.feet.z);
+    if (distFromCenter > VALLEY_RADIUS) {
+      const pull = VALLEY_RADIUS / distFromCenter;
+      this.feet.x *= pull;
+      this.feet.z *= pull;
+    }
+
     if (this.grounded && !this.inputBlocked && this.keysDown.has('Space')) {
       this.vel.y = JUMP_VELOCITY;
       this.grounded = false;

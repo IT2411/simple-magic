@@ -74,3 +74,32 @@ describe('Sub-Phase 2.3 — Procedural Web Audio & GLSL Three.js VFX', () => {
     vfx.dispose();
   });
 });
+
+describe('Sub-Phase 2.4 — All 8 Non-Orb Elemental Visuals & Layered Audio', () => {
+  it('spawns and updates distinct procedural visuals and audio for every base element', () => {
+    const engine = createCoreSpellEngine();
+    const sim = new SpellSimulation(engine, { qualityPreset: 'MEDIUM' });
+    const scene = new THREE.Scene();
+    const vfx = new SpellVfxRenderer(scene, 'MEDIUM');
+    const audio = new SpellAudioEngine();
+
+    const elements = ['SUN', 'FIRE', 'ICE', 'WIND', 'STORM', 'VOID', 'LIFE', 'EARTH'] as const;
+    for (let i = 0; i < elements.length; i++) {
+      const el = elements[i]!;
+      const spell = engine.compile({
+        elements: [el],
+        modifiers: [{ id: 'ROTATE', intensity: 1.0 }],
+        sourceMode: 'INCANTATION',
+      });
+      sim.spawnSpell(spell, { x: i * 4, y: 8, z: 0 }, { x: 0, y: 0, z: -1 });
+      audio.playSpellCast(spell);
+    }
+
+    sim.step(0.04);
+    vfx.sync(sim.listEntities(), sim.drainEvents(), 0.04);
+    expect(vfx.activeVisualCount).toBe(8);
+
+    vfx.dispose();
+    audio.dispose();
+  });
+});

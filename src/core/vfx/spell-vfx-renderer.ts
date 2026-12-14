@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { SimulationEvent } from '../simulation/spell-simulation';
-import type { QualityPreset, SpellEntityState, Vec3 } from '../types';
+import type { ElementId, QualityPreset, SpellEntityState, Vec3 } from '../types';
 
 interface ParticleSlot {
   active: boolean;
@@ -28,15 +28,15 @@ interface ShockwaveRing {
 
 interface ActiveSpellVisual {
   readonly group: THREE.Group;
-  readonly coreMesh: THREE.Mesh;
-  readonly coreMat: THREE.ShaderMaterial;
-  readonly auraMesh: THREE.Mesh;
-  readonly auraMat: THREE.ShaderMaterial;
-  readonly haloMesh: THREE.Mesh;
+  readonly bodyGroup: THREE.Group;
+  readonly shaderMats: THREE.ShaderMaterial[];
+  readonly basicMats: THREE.Material[];
+  readonly extraGeos: THREE.BufferGeometry[];
   readonly delayRing: THREE.Mesh;
   readonly lightningMesh: THREE.LineSegments | null;
   readonly primaryColor: THREE.Color;
   readonly secondaryColor: THREE.Color;
+  readonly alignToVelocity: boolean;
   readonly pointLight: THREE.PointLight | null;
 }
 
@@ -49,17 +49,16 @@ interface QualityBudget {
 }
 
 const VFX_BUDGETS: Record<QualityPreset, QualityBudget> = {
-  LOW: { maxParticles: 240, maxLights: 0, trailSpawnRate: 16, burstParticles: 18, particlePixelScale: 24 },
-  MEDIUM: { maxParticles: 650, maxLights: 2, trailSpawnRate: 30, burstParticles: 32, particlePixelScale: 28 },
-  HIGH: { maxParticles: 1400, maxLights: 4, trailSpawnRate: 48, burstParticles: 52, particlePixelScale: 32 },
+  LOW: { maxParticles: 240, maxLights: 0, trailSpawnRate: 18, burstParticles: 20, particlePixelScale: 24 },
+  MEDIUM: { maxParticles: 650, maxLights: 2, trailSpawnRate: 34, burstParticles: 34, particlePixelScale: 28 },
+  HIGH: { maxParticles: 1400, maxLights: 4, trailSpawnRate: 52, burstParticles: 54, particlePixelScale: 32 },
 };
 
-const CORE_VERTEX_SHADER = `
+const MAGIC_VERTEX_SHADER = `
   uniform float uTime;
   uniform float uNoiseAmp;
   varying vec3 vNormalDir;
   varying vec3 vViewDir;
-  varying vec3 vLocalPos;
   varying float vNoise;
 
   float hash(vec3 p) {
@@ -82,11 +81,10 @@ const CORE_VERTEX_SHADER = `
   }
 
   void main() {
-    float n1 = noise3(position * 2.6 + vec3(0.0, -uTime * 2.8, uTime * 1.4));
-    float n2 = noise3(position * 5.2 - vec3(uTime * 3.1, 0.0, uTime * 2.0));
+    float n1 = noise3(position * 2.8 + vec3(0.0, -uTime * 3.4, uTime * 1.8));
+    float n2 = noise3(position * 5.6 - vec3(uTime * 3.2, 0.0, uTime * 2.4));
     float n = n1 * 0.65 + n2 * 0.35;
     vNoise = n;
-    vLocalPos = position;
 
     vec3 displaced = position + normal * ((n - 0.5) * uNoiseAmp);
     vec4 mvPos = modelViewMatrix * vec4(displaced, 1.0);
@@ -96,52 +94,42 @@ const CORE_VERTEX_SHADER = `
   }
 `;
 
-const CORE_FRAGMENT_SHADER = `
+const MAGIC_FRAGMENT_SHADER = `
   uniform vec3 uPrimaryColor;
   uniform vec3 uSecondaryColor;
   uniform vec3 uCoreColor;
   uniform float uOpacity;
-  uniform float uIsVoid;
+  uniform float uMode; // 0 = flame/energy, 1 = void, 2 = crystal, 3 = stone
   varying vec3 vNormalDir;
   varying vec3 vViewDir;
-  varying vec3 vLocalPos;
   varying float vNoise;
 
   void main() {
-    float fresnel = pow(1.0 - max(dot(normalize(vNormalDir), normalize(vViewDir)), 0.0), 2.2);
+    float ndv = max(dot(normalize(vNormalDir), normalize(vViewDir)), 0.0);
+    float fresnel = pow(1.0 - ndv, 2.1);
     vec3 col;
-    if (uIsVoid > 0.5) {
-      // Dark gravitational singularity center with blazing glowing rim
-      col = mix(vec3(0.02, 0.0, 0.05), uPrimaryColor * 1.8, smoothstep(0.28, 0.9, fresnel + vNoise * 0.28));
-      col += uSecondaryColor * fresnel * 1.4;
+
+    if (uMode > 2.5) {
+      // Cracked jagged earthen stone with glowing molten veins if fused
+      float crack = smoothstep(0.68, 0.85, vNoise);
+      vec3 rock = mix(uSecondaryColor * 0.65, uPrimaryColor * 0.95, ndv * 0.7 + 0.3);
+      col = mix(rock, uCoreColor * 1.3, crack * 0.55);
+    } else if (uMode > 1.5) {
+      // Faceted crystalline ice with bright cyan-white Fresnel edges
+      col = mix(uSecondaryColor * 0.95, uPrimaryColor * 1.25, ndv * 0.5 + vNoise * 0.5);
+      col = mix(col, uCoreColor * 1.4, fresnel * 0.85);
+    } else if (uMode > 0.5) {
+      // Void black-hole core with intense glowing rim
+      col = mix(vec3(0.01, 0.0, 0.03), uPrimaryColor * 2.0, smoothstep(0.32, 0.9, fresnel + vNoise * 0.25));
+      col += uSecondaryColor * fresnel * 1.5;
     } else {
-      vec3 swirl = mix(uPrimaryColor, uSecondaryColor, smoothstep(0.25, 0.8, vNoise));
-      col = mix(uCoreColor * 1.25, swirl * 1.35, smoothstep(0.12, 0.72, fresnel + (1.0 - vNoise) * 0.35));
-      col += uPrimaryColor * fresnel * 0.95;
+      // Living flickering plasma / fire / radiant energy
+      vec3 swirl = mix(uPrimaryColor, uSecondaryColor, smoothstep(0.22, 0.82, vNoise));
+      col = mix(uCoreColor * 1.3, swirl * 1.35, smoothstep(0.1, 0.72, fresnel + (1.0 - vNoise) * 0.35));
+      col += uPrimaryColor * fresnel * 0.9;
     }
+
     gl_FragColor = vec4(col, uOpacity);
-  }
-`;
-
-const AURA_VERTEX_SHADER = `
-  varying vec3 vNormalDir;
-  varying vec3 vViewDir;
-  void main() {
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    vNormalDir = normalize(normalMatrix * normal);
-    vViewDir = normalize(-mvPos.xyz);
-    gl_Position = projectionMatrix * mvPos;
-  }
-`;
-
-const AURA_FRAGMENT_SHADER = `
-  uniform vec3 uColor;
-  uniform float uOpacity;
-  varying vec3 vNormalDir;
-  varying vec3 vViewDir;
-  void main() {
-    float rim = pow(1.0 - max(dot(normalize(vNormalDir), normalize(vViewDir)), 0.0), 2.6);
-    gl_FragColor = vec4(uColor * 1.5, rim * uOpacity);
   }
 `;
 
@@ -171,8 +159,8 @@ const PARTICLE_FRAGMENT_SHADER = `
     vec2 centered = gl_PointCoord - vec2(0.5);
     float d = length(centered);
     if (d > 0.5) discard;
-    float glow = pow(1.0 - d * 2.0, 2.0);
-    vec3 brightCore = mix(vColor, vec3(1.0), glow * 0.45);
+    float glow = pow(1.0 - d * 2.0, 2.2);
+    vec3 brightCore = mix(vColor, vec3(1.0), glow * 0.4);
     gl_FragColor = vec4(brightCore, glow * vAlpha);
   }
 `;
@@ -183,16 +171,18 @@ export class SpellVfxRenderer {
   private readonly activeVisuals = new Map<string, ActiveSpellVisual>();
   private readonly shockwaves: ShockwaveRing[] = [];
 
-  // Shared procedural geometries
-  private readonly orbGeo = new THREE.IcosahedronGeometry(0.85, 3);
-  private readonly shardGeo = new THREE.OctahedronGeometry(0.95, 0);
-  private readonly boulderGeo = new THREE.DodecahedronGeometry(0.9, 1);
-  private readonly auraGeo = new THREE.SphereGeometry(1.28, 20, 16);
-  private readonly haloGeo = new THREE.TorusGeometry(1.38, 0.055, 8, 32);
+  // Shared non-orb procedural geometries
+  private readonly flameConeGeo = new THREE.ConeGeometry(0.65, 2.1, 14, 6);
+  private readonly icicleGeo = new THREE.ConeGeometry(0.32, 1.9, 5);
+  private readonly rockGeo = new THREE.DodecahedronGeometry(0.75, 0);
+  private readonly voidCoreGeo = new THREE.IcosahedronGeometry(0.62, 2);
+  private readonly diskRingGeo = new THREE.RingGeometry(0.8, 1.75, 32);
+  private readonly ribbonArcGeo = new THREE.TorusGeometry(1.15, 0.06, 6, 28, Math.PI * 1.45);
+  private readonly flarePlaneGeo = new THREE.PlaneGeometry(2.6, 0.32);
+  private readonly petalGeo = new THREE.ConeGeometry(0.38, 1.15, 4);
   private readonly delayRingGeo = new THREE.RingGeometry(1.45, 1.75, 32);
-  private readonly shockwaveGeo = new THREE.RingGeometry(0.75, 1.0, 32);
+  private readonly shockwaveGeo = new THREE.RingGeometry(0.72, 1.0, 32);
 
-  // Soft glowing billboard Points particle system (1 single draw call!)
   private particlePoints!: THREE.Points;
   private particleGeo!: THREE.BufferGeometry;
   private particleMat!: THREE.ShaderMaterial;
@@ -204,6 +194,9 @@ export class SpellVfxRenderer {
   private particleCursor = 0;
 
   private readonly scratchColor = new THREE.Color();
+  private readonly scratchDir = new THREE.Vector3();
+  private readonly scratchQuat = new THREE.Quaternion();
+  private readonly forwardAxis = new THREE.Vector3(0, 1, 0);
   private budget: QualityBudget;
   private activeLightCount = 0;
   private elapsedTime = 0;
@@ -213,7 +206,6 @@ export class SpellVfxRenderer {
     this.budget = VFX_BUDGETS[preset];
     this.rootGroup.name = 'SimpleMagicVfxRoot';
     this.scene.add(this.rootGroup);
-
     this.initParticleSystem(this.budget.maxParticles);
   }
 
@@ -262,63 +254,68 @@ export class SpellVfxRenderer {
       }
 
       visual.group.position.set(entity.position.x, entity.position.y, entity.position.z);
-      const scale = Math.max(0.22, entity.radius);
+      const scale = Math.max(0.24, entity.radius);
       visual.group.scale.setScalar(scale);
 
-      visual.coreMat.uniforms['uTime']!.value = this.elapsedTime;
-      visual.coreMat.uniforms['uOpacity']!.value = entity.phaseRemaining > 0 ? 0.35 : 0.96;
-      visual.auraMat.uniforms['uOpacity']!.value = entity.phaseRemaining > 0 ? 0.25 : 0.72;
+      const opacity = entity.phaseRemaining > 0 ? 0.32 : 0.92;
+      for (const mat of visual.shaderMats) {
+        mat.uniforms['uTime']!.value = this.elapsedTime;
+        mat.uniforms['uOpacity']!.value = opacity;
+      }
 
-      const spinRate = Math.max(1.5, Math.abs(entity.blueprint.stats.angularVelocity) + 1.8);
-      visual.coreMesh.rotation.y += spinRate * dt;
-      visual.coreMesh.rotation.x += spinRate * 0.55 * dt;
-
-      visual.haloMesh.rotation.z += spinRate * 1.9 * dt;
-      visual.haloMesh.rotation.x += spinRate * 0.9 * dt;
+      // Align directional shapes (Fire comet, Ice crystal lance) along flight velocity
+      const speed = Math.hypot(entity.velocity.x, entity.velocity.y, entity.velocity.z);
+      if (visual.alignToVelocity && speed > 0.5) {
+        this.scratchDir.set(entity.velocity.x / speed, entity.velocity.y / speed, entity.velocity.z / speed);
+        this.scratchQuat.setFromUnitVectors(this.forwardAxis, this.scratchDir);
+        visual.bodyGroup.quaternion.slerp(this.scratchQuat, Math.min(1, dt * 14));
+        visual.bodyGroup.rotateY((Math.abs(entity.blueprint.stats.angularVelocity) + 2.2) * dt);
+      } else {
+        const spinRate = Math.max(1.8, Math.abs(entity.blueprint.stats.angularVelocity) + 2.4);
+        visual.bodyGroup.rotation.y += spinRate * dt;
+        visual.bodyGroup.rotation.z += spinRate * 0.45 * dt;
+      }
 
       visual.delayRing.visible = entity.isDelayed;
       if (entity.isDelayed) {
         visual.delayRing.scale.setScalar(1 + Math.sin(entity.age * 10) * 0.14);
-        visual.delayRing.rotation.z -= 4.0 * dt;
+        visual.delayRing.rotation.z -= 4.2 * dt;
       }
 
       if (visual.lightningMesh) {
         this.updateLightningArcs(visual.lightningMesh);
       }
 
-      // Emit soft glowing trail particles
+      // Emit natural elemental trails (inward suction for VOID/COLLAPSE, rising embers for FIRE, swirling for WIND)
       const spawnProb = this.budget.trailSpawnRate * dt;
       const toSpawn = Math.floor(spawnProb) + (Math.random() < spawnProb % 1 ? 1 : 0);
-      const isInward = entity.blueprint.tags.includes('PULL') || entity.blueprint.tags.includes('IMPLODING');
+      const isInward =
+        entity.blueprint.tags.includes('PULL') || entity.blueprint.tags.includes('IMPLODING');
+      const isFire = entity.blueprint.tags.includes('BURNING');
 
       for (let i = 0; i < toSpawn; i++) {
         const useSecondary = entity.blueprint.elements.length > 1 && i % 2 === 1;
         const col = useSecondary ? visual.secondaryColor : visual.primaryColor;
-        const offsetX = (Math.random() - 0.5) * scale * 1.4;
-        const offsetY = (Math.random() - 0.5) * scale * 1.4;
-        const offsetZ = (Math.random() - 0.5) * scale * 1.4;
+        const ox = (Math.random() - 0.5) * scale * 1.5;
+        const oy = (Math.random() - 0.5) * scale * 1.5;
+        const oz = (Math.random() - 0.5) * scale * 1.5;
 
         this.spawnParticle(
-          {
-            x: entity.position.x + offsetX,
-            y: entity.position.y + offsetY,
-            z: entity.position.z + offsetZ,
-          },
+          { x: entity.position.x + ox, y: entity.position.y + oy, z: entity.position.z + oz },
           isInward
-            ? { x: -offsetX * 2.4, y: -offsetY * 2.4, z: -offsetZ * 2.4 }
+            ? { x: -ox * 2.8, y: -oy * 2.8, z: -oz * 2.8 }
             : {
-                x: (Math.random() - 0.5) * 2.0 - entity.velocity.x * 0.06,
-                y: (Math.random() - 0.5) * 1.8 + 0.8,
-                z: (Math.random() - 0.5) * 2.0 - entity.velocity.z * 0.06,
+                x: (Math.random() - 0.5) * 1.8 - entity.velocity.x * 0.08,
+                y: isFire ? 2.4 + Math.random() * 1.6 : (Math.random() - 0.5) * 1.6 + 0.5,
+                z: (Math.random() - 0.5) * 1.8 - entity.velocity.z * 0.08,
               },
           col,
-          scale * (0.45 + Math.random() * 0.45),
+          scale * (0.4 + Math.random() * 0.45),
           0.32 + Math.random() * 0.28
         );
       }
     }
 
-    // Impact & reaction bursts + expanding 3D shockwave rings
     for (const evt of events) {
       if (evt.type === 'spell:impact') {
         const point = evt.payload['point'] as Vec3 | undefined;
@@ -328,14 +325,14 @@ export class SpellVfxRenderer {
         if (point) {
           const col = visual?.primaryColor ?? this.scratchColor.set('#FFAB00');
           this.spawnBurst(point, col, this.budget.burstParticles, 9);
-          this.spawnShockwave(point, col, Math.max(2.4, radius * 4.5), 0.38);
+          this.spawnShockwave(point, col, Math.max(2.4, radius * 4.5), 0.36);
         }
       } else if (evt.type === 'spell:reaction') {
         const point = evt.payload['point'] as Vec3 | undefined;
         if (point) {
           const col = this.scratchColor.set('#FFF9C4');
           this.spawnBurst(point, col, Math.round(this.budget.burstParticles * 1.5), 14);
-          this.spawnShockwave(point, col, 6.5, 0.5);
+          this.spawnShockwave(point, col, 6.5, 0.48);
         }
       }
     }
@@ -363,7 +360,7 @@ export class SpellVfxRenderer {
           z: Math.sin(phi) * Math.sin(theta) * v,
         },
         color,
-        0.55 + Math.random() * 0.65,
+        0.5 + Math.random() * 0.6,
         0.38 + Math.random() * 0.35
       );
     }
@@ -382,11 +379,14 @@ export class SpellVfxRenderer {
     this.rootGroup.remove(this.particlePoints);
     this.particleGeo.dispose();
     this.particleMat.dispose();
-    this.orbGeo.dispose();
-    this.shardGeo.dispose();
-    this.boulderGeo.dispose();
-    this.auraGeo.dispose();
-    this.haloGeo.dispose();
+    this.flameConeGeo.dispose();
+    this.icicleGeo.dispose();
+    this.rockGeo.dispose();
+    this.voidCoreGeo.dispose();
+    this.diskRingGeo.dispose();
+    this.ribbonArcGeo.dispose();
+    this.flarePlaneGeo.dispose();
+    this.petalGeo.dispose();
     this.delayRingGeo.dispose();
     this.shockwaveGeo.dispose();
     this.scene.remove(this.rootGroup);
@@ -397,7 +397,6 @@ export class SpellVfxRenderer {
     this.colorsArr = new Float32Array(maxCount * 3);
     this.sizesArr = new Float32Array(maxCount);
     this.alphasArr = new Float32Array(maxCount);
-
     this.particles = [];
     this.particleCursor = 0;
 
@@ -428,9 +427,7 @@ export class SpellVfxRenderer {
     this.particleGeo.setAttribute('aAlpha', new THREE.BufferAttribute(this.alphasArr, 1));
 
     this.particleMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uPixelScale: { value: this.budget.particlePixelScale },
-      },
+      uniforms: { uPixelScale: { value: this.budget.particlePixelScale } },
       vertexShader: PARTICLE_VERTEX_SHADER,
       fragmentShader: PARTICLE_FRAGMENT_SHADER,
       transparent: true,
@@ -443,87 +440,221 @@ export class SpellVfxRenderer {
     this.rootGroup.add(this.particlePoints);
   }
 
+  private createMagicShader(
+    primary: THREE.Color,
+    secondary: THREE.Color,
+    core: THREE.Color,
+    mode: number,
+    noiseAmp: number,
+    additive = false
+  ): THREE.ShaderMaterial {
+    return new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: this.elapsedTime },
+        uNoiseAmp: { value: noiseAmp },
+        uPrimaryColor: { value: primary.clone() },
+        uSecondaryColor: { value: secondary.clone() },
+        uCoreColor: { value: core.clone() },
+        uOpacity: { value: 0.92 },
+        uMode: { value: mode },
+      },
+      vertexShader: MAGIC_VERTEX_SHADER,
+      fragmentShader: MAGIC_FRAGMENT_SHADER,
+      transparent: true,
+      depthWrite: !additive,
+      blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+    });
+  }
+
   private createSpellVisual(entity: SpellEntityState): ActiveSpellVisual {
     const group = new THREE.Group();
+    const bodyGroup = new THREE.Group();
+    group.add(bodyGroup);
+
     const { vfx, tags } = entity.blueprint;
+    const primaryEl: ElementId = entity.blueprint.elements[0];
     const primaryColor = new THREE.Color(vfx.primaryColor);
     const secondaryColor = new THREE.Color(vfx.secondaryColor);
     const coreColor = new THREE.Color(vfx.coreColor);
 
-    const isVoid = tags.includes('GRAVITY') || tags.includes('DARK');
-    const isSharp = tags.includes('SHARP') || tags.includes('PIERCING');
-    const isEarth = tags.includes('HEAVY') && tags.includes('PHYSICAL');
-    const isElectric = tags.includes('ELECTRIC');
+    const shaderMats: THREE.ShaderMaterial[] = [];
+    const basicMats: THREE.Material[] = [];
+    const extraGeos: THREE.BufferGeometry[] = [];
+    let lightningMesh: THREE.LineSegments | null = null;
+    let alignToVelocity = false;
 
-    const coreGeo = isSharp ? this.shardGeo : isEarth ? this.boulderGeo : this.orbGeo;
-    const coreMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uTime: { value: this.elapsedTime },
-        uNoiseAmp: { value: isEarth ? 0.18 : isSharp ? 0.14 : 0.34 },
-        uPrimaryColor: { value: primaryColor.clone() },
-        uSecondaryColor: { value: secondaryColor.clone() },
-        uCoreColor: { value: coreColor.clone() },
-        uOpacity: { value: 0.96 },
-        uIsVoid: { value: isVoid ? 1.0 : 0.0 },
-      },
-      vertexShader: CORE_VERTEX_SHADER,
-      fragmentShader: CORE_FRAGMENT_SHADER,
-      transparent: true,
-    });
-    const coreMesh = new THREE.Mesh(coreGeo, coreMat);
-    group.add(coreMesh);
+    const addWindRibbons = (color: THREE.Color, count: number): void => {
+      for (let i = 0; i < count; i++) {
+        const mat = new THREE.MeshBasicMaterial({
+          color: color.clone(),
+          transparent: true,
+          opacity: 0.62,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        basicMats.push(mat);
+        const arc = new THREE.Mesh(this.ribbonArcGeo, mat);
+        arc.rotation.set(i * 0.9, i * 1.3, i * 0.7);
+        arc.scale.setScalar(0.75 + i * 0.22);
+        bodyGroup.add(arc);
+      }
+    };
 
-    const auraMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uColor: { value: (entity.blueprint.elements.length > 1 ? secondaryColor : primaryColor).clone() },
-        uOpacity: { value: 0.72 },
-      },
-      vertexShader: AURA_VERTEX_SHADER,
-      fragmentShader: AURA_FRAGMENT_SHADER,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.FrontSide,
-    });
-    const auraMesh = new THREE.Mesh(this.auraGeo, auraMat);
-    group.add(auraMesh);
+    const addLightning = (color: THREE.Color): void => {
+      const boltGeo = new THREE.BufferGeometry();
+      boltGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(36 * 3), 3));
+      const boltMat = new THREE.LineBasicMaterial({
+        color: color.clone(),
+        transparent: true,
+        opacity: 0.98,
+        blending: THREE.AdditiveBlending,
+      });
+      extraGeos.push(boltGeo);
+      basicMats.push(boltMat);
+      lightningMesh = new THREE.LineSegments(boltGeo, boltMat);
+      this.updateLightningArcs(lightningMesh);
+      bodyGroup.add(lightningMesh);
+    };
 
-    const haloMat = new THREE.MeshBasicMaterial({
-      color: secondaryColor,
-      transparent: true,
-      opacity: entity.blueprint.elements.length > 1 || tags.includes('VORTEX') || isVoid ? 0.75 : 0.3,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const haloMesh = new THREE.Mesh(this.haloGeo, haloMat);
-    group.add(haloMesh);
+    // Build distinct natural non-orb silhouette per primary element
+    switch (primaryEl) {
+      case 'FIRE': {
+        alignToVelocity = true;
+        // Flickering comet flame plume (pointing backward along velocity tail)
+        const outerMat = this.createMagicShader(primaryColor, secondaryColor, coreColor, 0, 0.45, true);
+        const innerMat = this.createMagicShader(coreColor, primaryColor, coreColor, 0, 0.25, true);
+        shaderMats.push(outerMat, innerMat);
+
+        const outerPlume = new THREE.Mesh(this.flameConeGeo, outerMat);
+        outerPlume.rotation.x = Math.PI; // cone tip trails behind!
+        const innerPlume = new THREE.Mesh(this.flameConeGeo, innerMat);
+        innerPlume.rotation.x = Math.PI;
+        innerPlume.scale.set(0.55, 0.65, 0.55);
+        innerPlume.position.y = 0.22;
+        bodyGroup.add(outerPlume, innerPlume);
+        break;
+      }
+      case 'ICE': {
+        alignToVelocity = true;
+        // 3-spike jagged crystalline icicle lance cluster
+        const iceMat = this.createMagicShader(primaryColor, secondaryColor, coreColor, 2, 0.08, false);
+        shaderMats.push(iceMat);
+        const mainSpike = new THREE.Mesh(this.icicleGeo, iceMat);
+        const leftSpike = new THREE.Mesh(this.icicleGeo, iceMat);
+        leftSpike.scale.set(0.65, 0.72, 0.65);
+        leftSpike.position.set(-0.32, -0.25, 0.14);
+        leftSpike.rotation.z = 0.24;
+        const rightSpike = new THREE.Mesh(this.icicleGeo, iceMat);
+        rightSpike.scale.set(0.65, 0.72, 0.65);
+        rightSpike.position.set(0.32, -0.25, -0.14);
+        rightSpike.rotation.z = -0.24;
+        bodyGroup.add(mainSpike, leftSpike, rightSpike);
+        break;
+      }
+      case 'WIND': {
+        // Pure hollow spiraling wind ribbons (zero solid ball!)
+        addWindRibbons(primaryColor, 4);
+        break;
+      }
+      case 'STORM': {
+        // Pure crackling 3D jagged lightning bolts + tiny electric spark core
+        addLightning(coreColor);
+        addWindRibbons(primaryColor, 2);
+        break;
+      }
+      case 'VOID': {
+        // Dark event horizon + tilted luminous accretion disk
+        const voidMat = this.createMagicShader(primaryColor, secondaryColor, coreColor, 1, 0.22, false);
+        shaderMats.push(voidMat);
+        const core = new THREE.Mesh(this.voidCoreGeo, voidMat);
+        const diskMat = new THREE.MeshBasicMaterial({
+          color: primaryColor.clone(),
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.85,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        basicMats.push(diskMat);
+        const disk = new THREE.Mesh(this.diskRingGeo, diskMat);
+        disk.rotation.x = Math.PI * 0.42;
+        bodyGroup.add(core, disk);
+        break;
+      }
+      case 'SUN': {
+        // Blazing starburst cross-flares (3 intersecting light beams)
+        for (let i = 0; i < 3; i++) {
+          const flareMat = new THREE.MeshBasicMaterial({
+            color: (i === 0 ? coreColor : primaryColor).clone(),
+            side: THREE.DoubleSide,
+            transparent: true,
+            opacity: 0.9,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          });
+          basicMats.push(flareMat);
+          const flare = new THREE.Mesh(this.flarePlaneGeo, flareMat);
+          flare.rotation.set(i * 1.04, i * 0.7, i * 1.04);
+          bodyGroup.add(flare);
+        }
+        const sunMat = this.createMagicShader(primaryColor, secondaryColor, coreColor, 0, 0.3, true);
+        shaderMats.push(sunMat);
+        const heart = new THREE.Mesh(this.voidCoreGeo, sunMat);
+        heart.scale.setScalar(0.65);
+        bodyGroup.add(heart);
+        break;
+      }
+      case 'LIFE': {
+        // Swirling cluster of organic glowing petals/vines
+        const lifeMat = this.createMagicShader(primaryColor, secondaryColor, coreColor, 0, 0.16, false);
+        shaderMats.push(lifeMat);
+        for (let i = 0; i < 4; i++) {
+          const angle = (Math.PI * 2 * i) / 4;
+          const petal = new THREE.Mesh(this.petalGeo, lifeMat);
+          petal.position.set(Math.cos(angle) * 0.45, 0, Math.sin(angle) * 0.45);
+          petal.rotation.set(0.6, angle, 0.5);
+          bodyGroup.add(petal);
+        }
+        break;
+      }
+      case 'EARTH':
+      default: {
+        // Tumbling jagged multi-chunk stone boulder cluster
+        const stoneMat = this.createMagicShader(primaryColor, secondaryColor, coreColor, 3, 0.24, false);
+        shaderMats.push(stoneMat);
+        const mainRock = new THREE.Mesh(this.rockGeo, stoneMat);
+        const chipA = new THREE.Mesh(this.rockGeo, stoneMat);
+        chipA.scale.setScalar(0.45);
+        chipA.position.set(0.75, 0.3, -0.3);
+        const chipB = new THREE.Mesh(this.rockGeo, stoneMat);
+        chipB.scale.setScalar(0.38);
+        chipB.position.set(-0.68, -0.25, 0.42);
+        bodyGroup.add(mainRock, chipA, chipB);
+        break;
+      }
+    }
+
+    // Layer secondary element & modifier visual signatures cleanly
+    if (tags.includes('ELECTRIC') && !lightningMesh) {
+      addLightning(secondaryColor);
+    }
+    if (tags.includes('VORTEX') || (entity.blueprint.elements.length > 1 && primaryEl !== 'WIND')) {
+      addWindRibbons(secondaryColor, 2);
+    }
 
     const delayMat = new THREE.MeshBasicMaterial({
-      color: primaryColor,
+      color: primaryColor.clone(),
       side: THREE.DoubleSide,
       transparent: true,
       opacity: 0.85,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
+    basicMats.push(delayMat);
     const delayRing = new THREE.Mesh(this.delayRingGeo, delayMat);
     delayRing.visible = entity.isDelayed;
     group.add(delayRing);
-
-    let lightningMesh: THREE.LineSegments | null = null;
-    if (isElectric) {
-      const boltGeo = new THREE.BufferGeometry();
-      boltGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(24 * 3), 3));
-      const boltMat = new THREE.LineBasicMaterial({
-        color: coreColor,
-        transparent: true,
-        opacity: 0.95,
-        blending: THREE.AdditiveBlending,
-      });
-      lightningMesh = new THREE.LineSegments(boltGeo, boltMat);
-      this.updateLightningArcs(lightningMesh);
-      group.add(lightningMesh);
-    }
 
     let pointLight: THREE.PointLight | null = null;
     if (this.activeLightCount < this.budget.maxLights) {
@@ -536,15 +667,15 @@ export class SpellVfxRenderer {
 
     return {
       group,
-      coreMesh,
-      coreMat,
-      auraMesh,
-      auraMat,
-      haloMesh,
+      bodyGroup,
+      shaderMats,
+      basicMats,
+      extraGeos,
       delayRing,
       lightningMesh,
       primaryColor,
       secondaryColor,
+      alignToVelocity,
       pointLight,
     };
   }
@@ -552,18 +683,18 @@ export class SpellVfxRenderer {
   private updateLightningArcs(lines: THREE.LineSegments): void {
     const pos = lines.geometry.getAttribute('position') as THREE.BufferAttribute;
     const arr = pos.array as Float32Array;
-    for (let seg = 0; seg < 12; seg++) {
+    for (let seg = 0; seg < 18; seg++) {
       const base = seg * 6;
       const a = Math.random() * Math.PI * 2;
       const b = Math.acos(2 * Math.random() - 1);
-      const r1 = 0.65;
-      const r2 = 1.65 + Math.random() * 0.65;
+      const r1 = 0.25 + Math.random() * 0.45;
+      const r2 = 1.35 + Math.random() * 0.95;
       arr[base] = Math.sin(b) * Math.cos(a) * r1;
       arr[base + 1] = Math.cos(b) * r1;
       arr[base + 2] = Math.sin(b) * Math.sin(a) * r1;
-      arr[base + 3] = Math.sin(b) * Math.cos(a) * r2 + (Math.random() - 0.5) * 0.5;
-      arr[base + 4] = Math.cos(b) * r2 + (Math.random() - 0.5) * 0.5;
-      arr[base + 5] = Math.sin(b) * Math.sin(a) * r2 + (Math.random() - 0.5) * 0.5;
+      arr[base + 3] = Math.sin(b) * Math.cos(a) * r2 + (Math.random() - 0.5) * 0.65;
+      arr[base + 4] = Math.cos(b) * r2 + (Math.random() - 0.5) * 0.65;
+      arr[base + 5] = Math.sin(b) * Math.sin(a) * r2 + (Math.random() - 0.5) * 0.65;
     }
     pos.needsUpdate = true;
   }
@@ -605,14 +736,9 @@ export class SpellVfxRenderer {
 
   private removeSpellVisual(id: string, visual: ActiveSpellVisual): void {
     this.rootGroup.remove(visual.group);
-    visual.coreMat.dispose();
-    visual.auraMat.dispose();
-    (visual.haloMesh.material as THREE.Material).dispose();
-    (visual.delayRing.material as THREE.Material).dispose();
-    if (visual.lightningMesh) {
-      visual.lightningMesh.geometry.dispose();
-      (visual.lightningMesh.material as THREE.Material).dispose();
-    }
+    for (const m of visual.shaderMats) m.dispose();
+    for (const m of visual.basicMats) m.dispose();
+    for (const g of visual.extraGeos) g.dispose();
     if (visual.pointLight) {
       this.activeLightCount = Math.max(0, this.activeLightCount - 1);
     }
@@ -664,7 +790,7 @@ export class SpellVfxRenderer {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z += p.vz * dt;
-      p.vy -= 1.8 * dt;
+      p.vy -= 1.6 * dt;
 
       const lifeRatio = 1 - p.age / p.lifetime;
       this.positionsArr[i * 3] = p.x;
