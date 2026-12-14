@@ -1,0 +1,178 @@
+{
+  "locale": "en",
+  "elements": {
+    "SUN": {
+      "words": ["sun", "solar", "sunlight", "sunbeam", "radiant", "radiance", "light", "daylight", "dawn", "luminous", "golden"],
+      "phrases": ["solar ray", "sun beam", "beam of light"]
+    },
+    "FIRE": {
+      "words": ["fire", "fireball", "flame", "blaze", "inferno", "ember", "pyro", "burn", "scorch", "ignite", "combust", "fiery"],
+      "phrases": ["ball of fire", "fire ball", "flame burst"]
+    },
+    "ICE": {
+      "words": ["ice", "icicle", "frost", "freeze", "frozen", "chill", "glacial", "glacier", "cryo", "snow", "frostbite", "icy"],
+      "phrases": ["ice shard", "frost bolt", "ice blast"]
+    },
+    "WIND": {
+      "words": ["wind", "air", "gust", "gale", "breeze", "zephyr", "aero", "draft", "hurricane"],
+      "phrases": ["air blast", "wind gust"]
+    },
+    "STORM": {
+      "words": ["storm", "lightning", "thunder", "electric", "electricity", "volt", "spark", "shock", "bolt", "arc", "static"],
+      "phrases": ["chain lightning", "thunder bolt", "lightning bolt"]
+    },
+    "VOID": {
+      "words": ["void", "gravity", "gravitational", "dark", "darkness", "abyss", "singularity", "null", "umbral", "antimatter"],
+      "phrases": ["black hole", "dark matter", "gravity well"]
+    },
+    "LIFE": {
+      "words": ["life", "nature", "heal", "growth", "vine", "bloom", "emerald", "vitality", "organic", "flora", "spore", "sprout", "forest"],
+      "phrases": ["living energy", "nature magic"]
+    },
+    "EARTH": {
+      "words": ["earth", "rock", "stone", "boulder", "ground", "quake", "terrain", "terra", "mineral", "geo", "cliff"],
+      "phrases": ["earth spike", "rock wall"]
+    }
+  },
+  "fusionShortcuts": {
+    "magma": ["FIRE", "EARTH"],
+    "lava": ["FIRE", "EARTH"],
+    "volcano": ["FIRE", "EARTH"],
+    "volcanic": ["FIRE", "EARTH"],
+    "steam": ["FIRE", "ICE"],
+    "blizzard": ["ICE", "WIND"],
+    "tempest": ["WIND", "STORM"],
+    "eclipse": ["SUN", "VOID"],
+    "overgrowth": ["LIFE", "EARTH"],
+    "plasma": ["FIRE", "STORM"]
+  },
+  "modifiers": {
+    "EXPAND": {
+      "words": ["expand", "enlarge", "grow", "widen", "increase", "big", "large", "broad", "wide", "swell", "inflate"],
+      "phrases": ["make it bigger", "get bigger", "blow up"],
+      "intensityBoosters": {
+        "giant": 1.5,
+        "huge": 1.5,
+        "massive": 1.6,
+        "gigantic": 1.7,
+        "colossal": 1.8,
+        "enormous": 1.7,
+        "titanic": 2.0
+      }
+    },
+    "COLLAPSE": {
+      "words": ["collapse", "implode", "compress", "contract", "shrink", "condense", "crush", "squeeze", "compact"],
+      "phrases": ["pull inward", "pull in", "crunch inward"],
+      "intensityBoosters": {
+        "implosion": 1.5,
+        "singularity": 1.6,
+        "blackhole": 1.7
+      }
+    },
+    "ACCELERATE": {
+      "words": ["accelerate", "fast", "faster", "quicken", "rapid", "swift", "quick", "rush", "dash", "zoom", "boost", "hasten"],
+      "phrases": ["speed up", "go faster", "move fast"],
+      "intensityBoosters": {
+        "supersonic": 1.8,
+        "blazingly": 1.5,
+        "lightning-fast": 1.7,
+        "hyper": 1.6
+      }
+    },
+    "SLOW": {
+      "words": ["slow", "slower", "slowly", "hinder", "impede", "decelerate", "sluggish", "crawl", "gentle", "drift", "calm"],
+      "phrases": ["slow down", "move slowly", "creep forward"],
+      "intensityBoosters": {
+        "glacial": 1.5,
+        "crawling": 1.6
+      }
+    },
+    "INVERT": {
+      "words": ["invert", "reverse", "flip", "opposite", "negate", "corrupt", "polarize", "mirror"],
+      "phrases": ["turn opposite", "flip element", "reverse polarity"],
+      "intensityBoosters": {}
+    },
+    "MULTIPLY": {
+      "words": ["multiply", "duplicate", "clone", "replicate", "copy", "split", "barrage", "volley", "multi", "triple", "double"],
+      "phrases": ["many of", "split up", "rain of"],
+      "intensityBoosters": {
+        "swarm": 1.6,
+        "legion": 1.8,
+        "hundred": 1.8
+      }
+    },
+    "SEEK": {
+      "words": ["seek", "chase", "follow", "track", "home", "homing", "hunt", "pursue", "lock", "guided"],
+      "phrases": ["chases enemies", "chase enemies", "lock on", "home in", "track target", "follow enemy"],
+      "intensityBoosters": {
+        "relentless": 1.5
+      }
+    },
+    "PIERCE": {
+      "words": ["pierce", "penetrate", "drill", "impale", "puncture", "skewer", "bore", "lance"],
+      "phrases": ["pierce through", "drill through", "cut through", "punch through"],
+      "intensityBoosters": {
+        "armor-piercing": 1.6
+      }
+    },
+    "ROTATE": {
+      "words": ["rotate", "spin", "twirl", "twist", "whirl", "spiral", "orbit", "swirl", "gyrate", "revolve"],
+      "phrases": ["go in circles", "spin around", "whirl around"],
+      "intensityBoosters": {
+        "vortex": 1.4,
+        "cyclone": 1.5,
+        "tornado": 1.6,
+        "whirlwind": 1.5,
+        "maelstrom": 1.7
+      }
+    },
+    "SHATTER": {
+      "words": ["shatter", "break", "fragment", "scatter", "splinter", "fracture", "explode", "burst", "detonate", "shrapnel"],
+      "phrases": ["break apart", "split on hit", "blow apart"],
+      "intensityBoosters": {
+        "obliterate": 1.6,
+        "cataclysm": 1.8
+      }
+    },
+    "DELAY": {
+      "words": ["delay", "wait", "postpone", "timer", "pause", "hold", "trap", "mine", "lingering"],
+      "phrases": ["wait before", "hold on", "delayed blast", "time bomb"],
+      "intensityBoosters": {}
+    },
+    "ABSORB": {
+      "words": ["absorb", "consume", "devour", "siphon", "drain", "drink", "swallow", "leech", "vacuum"],
+      "phrases": ["suck in", "eat up", "draw in"],
+      "intensityBoosters": {
+        "ravenous": 1.5
+      }
+    },
+    "REBOUND": {
+      "words": ["rebound", "bounce", "ricochet", "deflect", "reflect", "skip", "pinball"],
+      "phrases": ["bounce off", "ricochet off", "bounce around"],
+      "intensityBoosters": {}
+    },
+    "PHASE": {
+      "words": ["phase", "ghost", "ghostly", "intangible", "spectral", "ethereal", "phantom", "blink", "spirit"],
+      "phrases": ["pass through", "phase through", "walk through walls"],
+      "intensityBoosters": {}
+    }
+  },
+  "globalIntensifiers": {
+    "very": 0.3,
+    "really": 0.25,
+    "super": 0.45,
+    "ultra": 0.6,
+    "mega": 0.65,
+    "extremely": 0.5,
+    "maximum": 0.7
+  },
+  "castTriggers": ["cast", "unleash", "release", "launch", "strike", "execute"],
+  "stopWords": [
+    "a", "an", "the", "that", "which", "who", "with", "and", "or", "but",
+    "create", "make", "conjure", "summon", "form", "build", "spawn",
+    "it", "its", "of", "to", "in", "into", "on", "at", "from", "by", "for",
+    "my", "spell", "magic", "magical", "orb", "ball", "blast", "wave",
+    "enemy", "enemies", "target", "targets", "thing", "things", "something",
+    "please", "now", "then", "also", "then"
+  ]
+}
