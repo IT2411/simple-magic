@@ -4,6 +4,7 @@ import { SpellSimulation } from '../core/simulation/spell-simulation';
 import type { SpellEngine } from '../core/spell-engine/spell-engine';
 import type { QualityPreset, SpellBlueprint } from '../core/types';
 import { SpellVfxRenderer } from '../core/vfx/spell-vfx-renderer';
+import { InteractiveTreeField } from './interactive-trees';
 import { createAir } from './small-magic/air.js';
 import { createFx } from './small-magic/fx.js';
 import {
@@ -19,6 +20,7 @@ export interface MeadowHostCallbacks {
   onStatus?: (message: string) => void;
   onFpsUpdate?: (fps: number, activeSpells: number) => void;
   onReaction?: (name: string) => void;
+  onVitalityChange?: (hp: number, maxHp: number) => void;
 }
 
 const EYE_HEIGHT = 1.66;
@@ -26,11 +28,8 @@ const MOVE_SPEED = 7.8;
 const SPRINT_MULTIPLIER = 1.65;
 const JUMP_VELOCITY = 6.2;
 const GRAVITY = 18.0;
+const VALLEY_RADIUS = 82;
 
-/**
- * Performance-tuned graphics presets so LOW & MEDIUM stay silky-smooth
- * even on integrated GPUs and during heavy building destruction.
- */
 const MEADOW_PRESETS: Record<QualityPreset, { gfx: SmallMagicGraphics; pixelRatioCap: number }> = {
   LOW: {
     gfx: { grass: 18, flowers: 15, shadows: 0, samples: 0, rays: false, bloom: false },
@@ -55,6 +54,7 @@ export class MeadowHost {
   private readonly audio: SpellAudioEngine;
   private readonly sim: SpellSimulation;
   private bridge: SpellBridge | null = null;
+  private trees: InteractiveTreeField | null = null;
 
   private air: ReturnType<typeof createAir> | null = null;
   private meadow: Awaited<ReturnType<typeof createWorld>> | null = null;
@@ -70,6 +70,11 @@ export class MeadowHost {
   private readonly keysDown = new Set<string>();
   private pointerLocked = false;
   private inputBlocked = false;
+
+  // Player Vitality (healed by Spring of Life / Overgrowth / Sanctuary; siphoned by Soul Drain Ring; burned by standing in Lava!)
+  private playerHp = 80;
+  private readonly maxHp = 100;
+  private lastReportedHp = -1;
 
   private readonly previewColor = new THREE.Color('#FF5722');
   private castKick = 0;
@@ -121,6 +126,12 @@ export class MeadowHost {
       1600
     );
 
+    // Subtle sunlight & sky fill for procedural 3D trees, vines, stone walls & spikes
+    const hemi = new THREE.HemisphereLight(0xcfe8ff, 0x4d6b3b, 1.15);
+    const sunDir = new THREE.DirectionalLight(0xfff5db, 1.0);
+    sunDir.position.set(45, 75, 35);
+    this.scene.add(hemi, sunDir);
+
     this.audio = new SpellAudioEngine();
     this.sim = new SpellSimulation(this.engine, { qualityPreset: this.quality });
     this.vfx = new SpellVfxRenderer(this.scene, this.quality);
@@ -160,12 +171,6 @@ export class MeadowHost {
     const say = (msg: string): void => this.callbacks.onStatus?.(msg);
     const turn = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
-    // Check if the browser is using a software WebGL rasterizer (e.g., SwiftShader)
-    const gl = this.renderer.getContext();
-    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-    const gpuName = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : '';
-    const isSoftwareGpu = /swiftshader|llvmpipe|softpipe|software|basic render/i.test(gpuName);
-
     say('Preparing sunlit meadow...');
     const presetCfg = MEADOW_PRESETS[this.quality];
     this.air = createAir();
@@ -178,14 +183,13 @@ export class MeadowHost {
       graphics: presetCfg.gfx,
     });
 
-    // Apply Small Magic's real FOV & far clip plane so the painted blue sky dome renders!
     if (this.meadow.fov) this.camera.fov = this.meadow.fov;
     if (this.meadow.far) this.camera.far = this.meadow.far;
     this.camera.updateProjectionMatrix();
 
     this.fx = createFx(this.air);
 
-    say('Loading destructible hamlet...');
+    say('Loading destructible hamlet & living trees...');
     this.ruin = await createRuin({
       air: this.air,
       meadow: this.meadow,
@@ -198,15 +202,16 @@ export class MeadowHost {
       return null;
     });
 
+    // Spawn 26 real destructible, flammable, black-hole-pulled, time-freezable trees!
+    this.trees = new InteractiveTreeField(this.scene, (x, z) => this.sampleGround(x, z));
+
     try {
       this.staff = createStaff({ air: this.air, atlas: this.meadow.atlas });
       this.staff.resize?.(window.innerWidth / Math.max(1, window.innerHeight));
-    } catch (err) {
-      console.warn('Staff overlay skipped:', err);
+    } catch {
       this.staff = null;
     }
 
-    // Spawn at Small Magic's scenic meadow start overlooking the hamlet & grass fields
     if (this.meadow.start) {
       this.feet.set(
         this.meadow.start.x,
@@ -235,22 +240,36 @@ export class MeadowHost {
       markGround: (x, z, r, kind) => {
         this.meadow?.mark?.(x, z, r, kind === 'SCORCH' ? 0 : 1, 1);
       },
+      igniteTrees: (center, radius) => {
+        this.trees?.igniteInRadius(center, radius);
+      },
+      blastTrees: (center, radius, power, ignite) => {
+        this.trees?.applyBlast(center, radius, power, ignite);
+      },
+      teleportCaster: (dest) => {
+        const clampedX = Math.max(-VALLEY_RADIUS, Math.min(VALLEY_RADIUS, dest.x));
+        const clampedZ = Math.max(-VALLEY_RADIUS, Math.min(VALLEY_RADIUS, dest.z));
+        this.feet.set(clampedX, this.sampleGround(clampedX, clampedZ), clampedZ);
+        this.vel.set(0, 0, 0);
+      },
+      restoreWorldNear: () => {
+        this.trees?.reset();
+        this.ruin?.reset();
+      },
       findNearestTarget: () => ({ x: 0, y: this.sampleGround(0, 0) + 3, z: 0 }),
     };
 
     this.bridge = new SpellBridge({
       sim: this.sim,
       vfx: this.vfx,
+      scene: this.scene,
       audio: this.audio,
       world: adapter,
     });
 
     this.attachListeners();
-    say(
-      isSoftwareGpu
-        ? `Ready (Software WebGL detected: ${gpuName} — switch to LOW quality for smoother FPS)`
-        : 'Ready'
-    );
+    this.callbacks.onVitalityChange?.(this.playerHp, this.maxHp);
+    say('Ready');
 
     this.lastFrameMs = performance.now();
     this.rafId = requestAnimationFrame(this.loop);
@@ -281,7 +300,10 @@ export class MeadowHost {
   public resetMeadow(): void {
     this.bridge?.clear();
     this.ruin?.reset();
-    this.callbacks.onStatus?.('Meadow structures restored');
+    this.trees?.reset();
+    this.playerHp = this.maxHp;
+    this.callbacks.onVitalityChange?.(this.playerHp, this.maxHp);
+    this.callbacks.onStatus?.('Meadow structures & trees restored');
   }
 
   public requestPointerLock(): void {
@@ -299,6 +321,8 @@ export class MeadowHost {
     window.removeEventListener('blur', this.clearHeldKeys);
     document.removeEventListener('visibilitychange', this.clearHeldKeys);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
+    this.trees?.dispose();
+    this.bridge?.dispose();
     this.vfx.dispose();
     this.audio.dispose();
     this.renderer.dispose();
@@ -390,8 +414,6 @@ export class MeadowHost {
     this.feet.x += dirX * speed * dt;
     this.feet.z += dirZ * speed * dt;
 
-    // Keep wizard inside the lush meadow valley so grass always renders and mountains stay scenic
-    const VALLEY_RADIUS = 82;
     const distFromCenter = Math.hypot(this.feet.x, this.feet.z);
     if (distFromCenter > VALLEY_RADIUS) {
       const pull = VALLEY_RADIUS / distFromCenter;
@@ -424,6 +446,33 @@ export class MeadowHost {
     return speed;
   }
 
+  private updatePlayerVitality(dt: number): void {
+    if (!this.bridge) return;
+    const sample = this.bridge.zones.sampleFieldAt({
+      x: this.feet.x,
+      y: this.feet.y + 0.8,
+      z: this.feet.z,
+    });
+
+    // Healing rings restore HP; standing in Lava burns HP; active Soul-Drain rings siphon HP back to caster!
+    if (sample.healPerSec > 0) {
+      this.playerHp = Math.min(this.maxHp, this.playerHp + sample.healPerSec * dt);
+    }
+    if (sample.ignite) {
+      this.playerHp = Math.max(10, this.playerHp - 8 * dt);
+    }
+    const activeDrains = this.bridge.zones.list().filter((z) => z.kind === 'DRAIN_RING');
+    if (activeDrains.length > 0) {
+      this.playerHp = Math.min(this.maxHp, this.playerHp + activeDrains.length * 5 * dt);
+    }
+
+    const rounded = Math.round(this.playerHp);
+    if (rounded !== this.lastReportedHp) {
+      this.lastReportedHp = rounded;
+      this.callbacks.onVitalityChange?.(rounded, this.maxHp);
+    }
+  }
+
   private readonly loop = (nowMs: number): void => {
     if (this.disposed) return;
     this.rafId = requestAnimationFrame(this.loop);
@@ -431,19 +480,30 @@ export class MeadowHost {
     const dt = Math.min(0.04, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
     this.lastFrameMs = nowMs;
 
-    if (this.air) {
+    const isTimeStopped = this.bridge?.hasActiveTimeStop() ?? false;
+
+    if (this.air && !isTimeStopped) {
       this.air.uniforms.uNow.value += dt;
     }
 
     const moveSpeed = this.updateMovement(dt);
-    this.meadow?.update?.(dt, this.feet, this.camera, moveSpeed);
+    this.meadow?.update?.(isTimeStopped ? 0.0001 : dt, this.feet, this.camera, moveSpeed);
 
-    // Clamp physics substep to 1/60s so heavy debris bursts never cause FPS death spirals
-    this.ruin?.update(Math.min(dt, 1 / 60));
-    this.fx?.update?.(dt);
+    // Real Time-Stop Dome halts falling bricks & ruin physics completely!
+    if (!isTimeStopped) {
+      this.ruin?.update(Math.min(dt, 1 / 60));
+    }
+    this.fx?.update?.(isTimeStopped ? 0 : dt);
 
     if (this.bridge) {
-      const events = this.bridge.update(dt);
+      const events = this.bridge.update(dt, {
+        x: this.feet.x,
+        y: this.feet.y,
+        z: this.feet.z,
+      });
+      this.trees?.update(dt, this.bridge.zones);
+      this.updatePlayerVitality(dt);
+
       for (const evt of events) {
         if (evt.type === 'spell:reaction') {
           this.callbacks.onReaction?.(String(evt.payload['displayName'] ?? 'Reaction'));

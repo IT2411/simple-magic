@@ -37,6 +37,7 @@ async function bootstrap(): Promise<void> {
     onStatus: (msg) => hud?.setStatus(msg),
     onFpsUpdate: (fps, activeSpells) => hud?.setFps(fps, activeSpells),
     onReaction: (name) => hud?.showToast(`Elemental Reaction: ${name}!`),
+    onVitalityChange: (hp, max) => hud?.setVitality(hp, max),
   });
 
   hud = new SandboxHud(root, engine, parser, {

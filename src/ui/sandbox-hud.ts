@@ -43,6 +43,8 @@ export class SandboxHud {
   private quality: QualityPreset = 'MEDIUM';
 
   private statusEl!: HTMLDivElement;
+  private hpFillEl!: HTMLDivElement;
+  private hpLabelEl!: HTMLSpanElement;
   private fpsEl!: HTMLDivElement;
   private spellNameEl!: HTMLDivElement;
   private runeStripEl!: HTMLDivElement;
@@ -73,6 +75,12 @@ export class SandboxHud {
 
   public setStatus(text: string): void {
     this.statusEl.textContent = text;
+  }
+
+  public setVitality(hp: number, maxHp: number): void {
+    const pct = Math.max(0, Math.min(100, Math.round((hp / Math.max(1, maxHp)) * 100)));
+    this.hpFillEl.style.width = pct + "%";
+    this.hpLabelEl.textContent = "HP " + Math.round(hp) + "/" + maxHp;
   }
 
   public setFps(fps: number, activeSpells: number): void {
@@ -110,6 +118,12 @@ export class SandboxHud {
         <div style="background:rgba(12,16,26,0.72);backdrop-filter:blur(8px);padding:10px 14px;border-radius:12px;border:1px solid rgba(255,255,255,0.14);pointer-events:auto;">
           <div style="font-weight:700;letter-spacing:0.08em;font-size:13px;color:#ffd54f;">SIMPLE MAGIC · SANDBOX</div>
           <div id="sm-status" style="font-size:12px;opacity:0.85;margin-top:2px;">Booting 3D meadow...</div>
+          <div style="display:flex;align-items:center;gap:8px;margin-top:6px;">
+            <div style="width:130px;height:8px;background:rgba(255,255,255,0.16);border-radius:999px;overflow:hidden;">
+              <div id="sm-hp-fill" style="width:80%;height:100%;background:linear-gradient(90deg,#ef5350,#66bb6a);transition:width 0.15s ease;"></div>
+            </div>
+            <span id="sm-hp-label" style="font-size:11px;font-weight:600;opacity:0.9;">HP 80/100</span>
+          </div>
           <div style="font-size:11px;opacity:0.65;margin-top:4px;">Click meadow to look · WASD move · 1–8 Elements (2 fuse!) · LMB Cast · Enter incantation · R reset</div>
         </div>
 
@@ -142,6 +156,8 @@ export class SandboxHud {
     `;
 
     this.statusEl = this.root.querySelector('#sm-status') as HTMLDivElement;
+    this.hpFillEl = this.root.querySelector('#sm-hp-fill') as HTMLDivElement;
+    this.hpLabelEl = this.root.querySelector('#sm-hp-label') as HTMLSpanElement;
     this.fpsEl = this.root.querySelector('#sm-fps') as HTMLDivElement;
     this.spellNameEl = this.root.querySelector('#sm-spell-name') as HTMLDivElement;
     this.runeStripEl = this.root.querySelector('#sm-runes') as HTMLDivElement;

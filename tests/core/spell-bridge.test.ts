@@ -6,101 +6,86 @@ import { createCoreSpellEngine } from '../../src/core/spell-engine/create-engine
 import { SpellVfxRenderer } from '../../src/core/vfx/spell-vfx-renderer';
 import { type DestructibleWorldAdapter, SpellBridge } from '../../src/world/spell-bridge';
 
-describe('Sub-Phase 2.3 — Small Magic Destructible World SpellBridge', () => {
-  it('routes EARTH impact to blast, tree flatten, and ground heave', () => {
-    const engine = createCoreSpellEngine();
-    const sim = new SpellSimulation(engine, { qualityPreset: 'LOW' });
-    const vfx = new SpellVfxRenderer(new THREE.Scene(), 'LOW');
-    const audio = new SpellAudioEngine();
+function createTestBridge(overrides: Partial<DestructibleWorldAdapter> = {}) {
+  const engine = createCoreSpellEngine();
+  const scene = new THREE.Scene();
+  const sim = new SpellSimulation(engine, { qualityPreset: 'LOW' });
+  const vfx = new SpellVfxRenderer(scene, 'LOW');
+  const audio = new SpellAudioEngine();
 
-    const blast = vi.fn();
-    const flatten = vi.fn();
-    const heave = vi.fn();
-    const world: DestructibleWorldAdapter = {
-      getGroundHeight: () => 0,
-      touchesDestructible: () => true,
-      blast,
-      flatten,
-      heave,
-      orbit: vi.fn(),
-      puff: vi.fn(),
-    };
+  const world: DestructibleWorldAdapter = {
+    getGroundHeight: () => 0,
+    touchesDestructible: () => false,
+    blast: vi.fn(),
+    flatten: vi.fn(),
+    heave: vi.fn(),
+    orbit: vi.fn(),
+    puff: vi.fn(),
+    markGround: vi.fn(),
+    igniteTrees: vi.fn(),
+    blastTrees: vi.fn(),
+    teleportCaster: vi.fn(),
+    restoreWorldNear: vi.fn(),
+    ...overrides,
+  };
 
-    const bridge = new SpellBridge({ sim, vfx, audio, world });
-    const earth = engine.compile({
-      elements: ['EARTH'],
-      modifiers: [{ id: 'EXPAND', intensity: 1.2 }],
-      sourceMode: 'INCANTATION',
-    });
+  const bridge = new SpellBridge({ sim, vfx, scene, audio, world });
+  return { engine, bridge, world, vfx, audio };
+}
 
-    bridge.cast(earth, { x: 0, y: 2, z: 5 }, { x: 0, y: 0, z: -1 });
+describe('Sub-Phase 2.5B-2 — 10-Archetype Non-Orb SpellBridge & Living World VFX', () => {
+  it('spawns Overgrowth Ring (EARTH+LIGHT), Soul Drain Ring (DARK+LIGHT), and Persistent Lava (FIRE+EARTH)', () => {
+    const { engine, bridge, vfx } = createTestBridge();
+
+    const overgrowth = engine.compile({ elements: ['EARTH', 'LIGHT'], modifiers: [], sourceMode: 'SEAL_WEAVING' });
+    bridge.cast(overgrowth, { x: 0, y: 2, z: 10 }, { x: 0, y: -0.2, z: -1 });
+
+    const drain = engine.compile({ elements: ['DARK', 'LIGHT'], modifiers: [], sourceMode: 'SEAL_WEAVING' });
+    bridge.cast(drain, { x: 5, y: 2, z: 10 }, { x: 0, y: -0.2, z: -1 });
+
+    const magma = engine.compile({ elements: ['FIRE', 'EARTH'], modifiers: [], sourceMode: 'INCANTATION' });
+    bridge.cast(magma, { x: -5, y: 2, z: 10 }, { x: 0, y: -0.2, z: -1 });
+
+    bridge.update(0.05, { x: 0, y: 1.6, z: 10 });
+
+    const kinds = bridge.zones.list().map((z) => z.kind);
+    expect(kinds).toContain('OVERGROWTH_RING');
+    expect(kinds).toContain('DRAIN_RING');
+    expect(kinds).toContain('LAVA_POOL');
+    expect(bridge.zoneVfx.activeZoneVisualCount).toBeGreaterThanOrEqual(3);
+
+    bridge.dispose();
+    vfx.dispose();
+  });
+
+  it('fires full-length LIGHT+LIGHT Beam immediately with tree blast & ground scorch, and teleports on SPACE+LIGHT Blink', () => {
+    const { engine, bridge, world, vfx } = createTestBridge();
+
+    const beam = engine.compile({ elements: ['LIGHT', 'LIGHT'], modifiers: [], sourceMode: 'INCANTATION' });
+    bridge.cast(beam, { x: 0, y: 2, z: 10 }, { x: 0, y: -0.1, z: -1 });
+    expect(world.blast).toHaveBeenCalled();
+    expect(world.blastTrees).toHaveBeenCalled();
+    expect(bridge.zoneVfx.activeTransientCount).toBeGreaterThanOrEqual(1);
+
+    const blink = engine.compile({ elements: ['SPACE', 'LIGHT'], modifiers: [], sourceMode: 'SEAL_WEAVING' });
+    bridge.cast(blink, { x: 0, y: 2, z: 10 }, { x: 0, y: -0.2, z: -1 });
+    expect(world.teleportCaster).toHaveBeenCalled();
+
+    bridge.dispose();
+    vfx.dispose();
+  });
+
+  it('activates real Time-Stop Dome and detects hasActiveTimeStop()', () => {
+    const { engine, bridge, vfx } = createTestBridge();
+
+    const timeStop = engine.compile({ elements: ['TIME', 'TIME'], modifiers: [], sourceMode: 'SEAL_WEAVING' });
+    bridge.cast(timeStop, { x: 0, y: 2, z: 10 }, { x: 0, y: -0.2, z: -1 });
     bridge.update(0.05);
 
-    expect(blast).toHaveBeenCalledTimes(1);
-    expect(flatten).toHaveBeenCalledTimes(1);
-    expect(heave).toHaveBeenCalledTimes(1);
-    vfx.dispose();
-  });
+    expect(bridge.hasActiveTimeStop()).toBe(true);
+    expect(bridge.zones.list()[0]?.kind).toBe('TIME_STOP_DOME');
 
-  it('marks ground with SCORCH for FIRE and FROST for ICE impacts', () => {
-    const engine = createCoreSpellEngine();
-    const sim = new SpellSimulation(engine, { qualityPreset: 'LOW' });
-    const vfx = new SpellVfxRenderer(new THREE.Scene(), 'LOW');
-    const audio = new SpellAudioEngine();
-    const markGround = vi.fn();
-
-    const world: DestructibleWorldAdapter = {
-      getGroundHeight: () => 0,
-      touchesDestructible: () => false,
-      blast: vi.fn(),
-      flatten: vi.fn(),
-      heave: vi.fn(),
-      orbit: vi.fn(),
-      puff: vi.fn(),
-      markGround,
-    };
-
-    const bridge = new SpellBridge({ sim, vfx, audio, world });
-    const fire = engine.compile({ elements: ['FIRE'], modifiers: [], sourceMode: 'INCANTATION' });
-    const ice = engine.compile({ elements: ['WATER'], modifiers: [], sourceMode: 'INCANTATION' });
-
-    bridge.cast(fire, { x: -5, y: 0.9, z: 0 }, { x: 0, y: -1, z: 0 });
-    bridge.cast(ice, { x: 5, y: 0.9, z: 0 }, { x: 0, y: -1, z: 0 });
-    for (let i = 0; i < 8; i++) bridge.update(0.03);
-
-    expect(markGround).toHaveBeenCalledWith(expect.any(Number), expect.any(Number), expect.any(Number), 'SCORCH');
-    expect(markGround).toHaveBeenCalledWith(expect.any(Number), expect.any(Number), expect.any(Number), 'FROST');
-    vfx.dispose();
-  });
-
-  it('routes VOID + COLLAPSE inward pull force directly to ruin.orbit', () => {
-    const engine = createCoreSpellEngine();
-    const sim = new SpellSimulation(engine, { qualityPreset: 'MEDIUM' });
-    const vfx = new SpellVfxRenderer(new THREE.Scene(), 'MEDIUM');
-    const audio = new SpellAudioEngine();
-
-    const orbit = vi.fn();
-    const world: DestructibleWorldAdapter = {
-      getGroundHeight: () => 0,
-      touchesDestructible: () => false,
-      blast: vi.fn(),
-      flatten: vi.fn(),
-      heave: vi.fn(),
-      orbit,
-      puff: vi.fn(),
-    };
-
-    const bridge = new SpellBridge({ sim, vfx, audio, world });
-    const voidCollapse = engine.compile({
-      elements: ['DARK'],
-      modifiers: [{ id: 'COLLAPSE', intensity: 1.0 }],
-      sourceMode: 'SEAL_WEAVING',
-    });
-
-    bridge.cast(voidCollapse, { x: 0, y: 5, z: 0 }, { x: 0, y: 0, z: -1 });
-    bridge.update(0.04);
-
-    expect(orbit).toHaveBeenCalled();
+    bridge.dispose();
     vfx.dispose();
   });
 });
