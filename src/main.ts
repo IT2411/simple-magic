@@ -1,9 +1,25 @@
 import { SemanticParser } from './core/semantic/semantic-parser';
 import { createCoreSpellEngine } from './core/spell-engine/create-engine';
 import { SandboxHud } from './ui/sandbox-hud';
-import { MeadowHost } from './world/meadow-host';
+import { Canvas2DFallbackHost } from './world/canvas2d-fallback-host';
+import { MeadowHost, type MeadowHostCallbacks } from './world/meadow-host';
 
 export const ENGINE_VERSION = '0.2.0';
+
+type SpellWorldHost = MeadowHost | Canvas2DFallbackHost;
+
+function createHostWithFallback(
+  root: HTMLElement,
+  engine: ReturnType<typeof createCoreSpellEngine>,
+  callbacks: MeadowHostCallbacks
+): SpellWorldHost {
+  try {
+    return new MeadowHost(root, engine, callbacks);
+  } catch (err) {
+    console.warn('WebGL unavailable, falling back to 2D Canvas Sandbox Host:', err);
+    return new Canvas2DFallbackHost(root, engine, callbacks);
+  }
+}
 
 async function bootstrap(): Promise<void> {
   const root = document.getElementById('app');
@@ -17,7 +33,7 @@ async function bootstrap(): Promise<void> {
 
   let hud: SandboxHud | null = null;
 
-  const host = new MeadowHost(root, engine, {
+  const host = createHostWithFallback(root, engine, {
     onStatus: (msg) => hud?.setStatus(msg),
     onFpsUpdate: (fps, activeSpells) => hud?.setFps(fps, activeSpells),
     onReaction: (name) => hud?.showToast(`Elemental Reaction: ${name}!`),

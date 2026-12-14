@@ -9,6 +9,7 @@ export interface SmallMagicRuin {
   block(feet: THREE.Vector3): void;
   touches(point: THREE.Vector3, radius: number): boolean;
   blast(point: THREE.Vector3, radius: number, power: number): void;
+  flatten(point: THREE.Vector3, radius: number): number;
   heave(
     x: number,
     z: number,

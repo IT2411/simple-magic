@@ -12,9 +12,11 @@ export interface DestructibleWorldAdapter {
   getGroundHeight(x: number, z: number): number;
   touchesDestructible(point: THREE.Vector3, radius: number): boolean;
   blast(point: THREE.Vector3, radius: number, power: number): void;
+  flatten(point: THREE.Vector3, radius: number): void;
   heave(x: number, z: number, radius: number, power: number): void;
   orbit(center: THREE.Vector3, reach: number, radius: number, dt: number): void;
   puff(point: THREE.Vector3, radius: number, speed: number): void;
+  markGround?(x: number, z: number, radius: number, kind: 'SCORCH' | 'FROST'): void;
   findNearestTarget?(origin: Vec3, maxRange: number): Vec3 | null;
 }
 
@@ -69,7 +71,6 @@ export class SpellBridge {
       }
     }
 
-    // Apply continuous radial forces (VOID/COLLAPSE vortex orbit vs WIND/EXPAND outward puff)
     for (const force of forces) {
       this.scratchPoint.set(force.origin.x, force.origin.y, force.origin.z);
       if (force.strength < -2) {
@@ -84,7 +85,6 @@ export class SpellBridge {
       }
     }
 
-    // Route impact & reaction events to destructible hamlet physics + procedural audio
     for (const evt of events) {
       if (evt.type === 'spell:impact') {
         this.handleImpactEvent(evt);
@@ -93,10 +93,8 @@ export class SpellBridge {
       }
     }
 
-    // Sync Three.js pooled VFX meshes & instanced particles
     this.vfx.sync(entities, events, dt);
 
-    // Prune cached blueprints for dead entities
     const aliveIds = new Set(entities.map((e) => e.entityId));
     for (const id of this.blueprintsByEntity.keys()) {
       if (!aliveIds.has(id)) {
@@ -143,9 +141,12 @@ export class SpellBridge {
     const blueprint = this.blueprintsByEntity.get(entityId);
     this.scratchPoint.set(point.x, point.y, point.z);
 
-    const blastRadius = Math.max(1.8, radius * 3.0);
-    const blastPower = Math.max(4, Math.min(35, Math.abs(forceImpulse) * 0.55));
+    const blastRadius = Math.max(2.0, radius * 3.0);
+    const blastPower = Math.max(5, Math.min(35, Math.abs(forceImpulse) * 0.55));
+
+    // Shatter buildings AND topple nearby trees!
     this.world.blast(this.scratchPoint, blastRadius, blastPower);
+    this.world.flatten(this.scratchPoint, blastRadius * 1.15);
 
     if (blueprint) {
       if (blueprint.tags.includes('HEAVY') || blueprint.tags.includes('PHYSICAL')) {
@@ -153,6 +154,11 @@ export class SpellBridge {
       }
       if (blueprint.tags.includes('AERIAL') || blueprint.tags.includes('PUSH')) {
         this.world.puff(this.scratchPoint, blastRadius * 2.2, 22);
+      }
+      if (blueprint.tags.includes('BURNING') || blueprint.tags.includes('HEAT')) {
+        this.world.markGround?.(point.x, point.z, blastRadius * 0.95, 'SCORCH');
+      } else if (blueprint.tags.includes('FROZEN')) {
+        this.world.markGround?.(point.x, point.z, blastRadius * 0.95, 'FROST');
       }
       this.audio.playSpellImpact(blueprint, forceImpulse);
     }
@@ -165,7 +171,9 @@ export class SpellBridge {
     if (!point) return;
 
     this.scratchPoint.set(point.x, point.y, point.z);
-    this.world.blast(this.scratchPoint, 3.2 * radiusMultiplier, bonusDamage * 0.85);
+    const reactionRadius = 3.2 * radiusMultiplier;
+    this.world.blast(this.scratchPoint, reactionRadius, bonusDamage * 0.85);
+    this.world.flatten(this.scratchPoint, reactionRadius * 1.1);
     this.audio.playReaction();
   }
 }

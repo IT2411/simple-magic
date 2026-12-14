@@ -5,7 +5,7 @@ import { SpellSimulation } from '../../src/core/simulation/spell-simulation';
 import { createCoreSpellEngine } from '../../src/core/spell-engine/create-engine';
 import { SpellVfxRenderer } from '../../src/core/vfx/spell-vfx-renderer';
 
-describe('Sub-Phase 2.2A — Procedural Web Audio & Pooled Three.js VFX', () => {
+describe('Sub-Phase 2.3 — Procedural Web Audio & GLSL Three.js VFX', () => {
   it('runs SpellAudioEngine safely in headless Node environments and respects mute/volume', () => {
     const engine = createCoreSpellEngine();
     const audio = new SpellAudioEngine();
@@ -33,13 +33,13 @@ describe('Sub-Phase 2.2A — Procedural Web Audio & Pooled Three.js VFX', () => 
     }).not.toThrow();
   });
 
-  it('syncs Three.js spell visuals, impact bursts, and quality budgets cleanly', () => {
+  it('syncs GLSL spell visuals, impact bursts, and quality budgets cleanly', () => {
     const engine = createCoreSpellEngine();
     const sim = new SpellSimulation(engine, { qualityPreset: 'LOW' });
     const scene = new THREE.Scene();
     const vfx = new SpellVfxRenderer(scene, 'LOW');
 
-    expect(vfx.maxParticles).toBe(300);
+    expect(vfx.maxParticles).toBe(240);
 
     const spell = engine.compile({
       elements: ['FIRE', 'EARTH'],
@@ -51,18 +51,25 @@ describe('Sub-Phase 2.2A — Procedural Web Audio & Pooled Three.js VFX', () => 
     vfx.sync(sim.listEntities(), sim.drainEvents(), 0.05);
     expect(vfx.activeVisualCount).toBe(1);
 
-    // Advance until impact with ground
+    // Step until the exact impact frame so we verify the impact burst immediately
+    let impacted = false;
     for (let i = 0; i < 25; i++) {
       sim.step(0.03);
-      vfx.sync(sim.listEntities(), sim.drainEvents(), 0.03);
+      const events = sim.drainEvents();
+      vfx.sync(sim.listEntities(), events, 0.03);
+      if (events.some((e) => e.type === 'spell:impact')) {
+        impacted = true;
+        break;
+      }
     }
 
+    expect(impacted).toBe(true);
     expect(vfx.activeVisualCount).toBe(0);
     expect(vfx.activeParticleCount).toBeGreaterThan(0);
 
     // Upgrade preset dynamically without leaking
     vfx.setQualityPreset('HIGH');
-    expect(vfx.maxParticles).toBe(2000);
+    expect(vfx.maxParticles).toBe(1400);
 
     vfx.dispose();
   });

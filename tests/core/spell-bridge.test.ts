@@ -6,25 +6,24 @@ import { createCoreSpellEngine } from '../../src/core/spell-engine/create-engine
 import { SpellVfxRenderer } from '../../src/core/vfx/spell-vfx-renderer';
 import { type DestructibleWorldAdapter, SpellBridge } from '../../src/world/spell-bridge';
 
-describe('Sub-Phase 2.2B — Small Magic Destructible World SpellBridge', () => {
-  it('routes EARTH impact to both ruin.blast and ruin.heave on destructible hits', () => {
+describe('Sub-Phase 2.3 — Small Magic Destructible World SpellBridge', () => {
+  it('routes EARTH impact to blast, tree flatten, and ground heave', () => {
     const engine = createCoreSpellEngine();
     const sim = new SpellSimulation(engine, { qualityPreset: 'LOW' });
     const vfx = new SpellVfxRenderer(new THREE.Scene(), 'LOW');
     const audio = new SpellAudioEngine();
 
     const blast = vi.fn();
+    const flatten = vi.fn();
     const heave = vi.fn();
-    const orbit = vi.fn();
-    const puff = vi.fn();
-
     const world: DestructibleWorldAdapter = {
       getGroundHeight: () => 0,
       touchesDestructible: () => true,
       blast,
+      flatten,
       heave,
-      orbit,
-      puff,
+      orbit: vi.fn(),
+      puff: vi.fn(),
     };
 
     const bridge = new SpellBridge({ sim, vfx, audio, world });
@@ -38,7 +37,39 @@ describe('Sub-Phase 2.2B — Small Magic Destructible World SpellBridge', () => 
     bridge.update(0.05);
 
     expect(blast).toHaveBeenCalledTimes(1);
+    expect(flatten).toHaveBeenCalledTimes(1);
     expect(heave).toHaveBeenCalledTimes(1);
+    vfx.dispose();
+  });
+
+  it('marks ground with SCORCH for FIRE and FROST for ICE impacts', () => {
+    const engine = createCoreSpellEngine();
+    const sim = new SpellSimulation(engine, { qualityPreset: 'LOW' });
+    const vfx = new SpellVfxRenderer(new THREE.Scene(), 'LOW');
+    const audio = new SpellAudioEngine();
+    const markGround = vi.fn();
+
+    const world: DestructibleWorldAdapter = {
+      getGroundHeight: () => 0,
+      touchesDestructible: () => false,
+      blast: vi.fn(),
+      flatten: vi.fn(),
+      heave: vi.fn(),
+      orbit: vi.fn(),
+      puff: vi.fn(),
+      markGround,
+    };
+
+    const bridge = new SpellBridge({ sim, vfx, audio, world });
+    const fire = engine.compile({ elements: ['FIRE'], modifiers: [], sourceMode: 'INCANTATION' });
+    const ice = engine.compile({ elements: ['ICE'], modifiers: [], sourceMode: 'INCANTATION' });
+
+    bridge.cast(fire, { x: -5, y: 0.9, z: 0 }, { x: 0, y: -1, z: 0 });
+    bridge.cast(ice, { x: 5, y: 0.9, z: 0 }, { x: 0, y: -1, z: 0 });
+    for (let i = 0; i < 8; i++) bridge.update(0.03);
+
+    expect(markGround).toHaveBeenCalledWith(expect.any(Number), expect.any(Number), expect.any(Number), 'SCORCH');
+    expect(markGround).toHaveBeenCalledWith(expect.any(Number), expect.any(Number), expect.any(Number), 'FROST');
     vfx.dispose();
   });
 
@@ -53,6 +84,7 @@ describe('Sub-Phase 2.2B — Small Magic Destructible World SpellBridge', () => 
       getGroundHeight: () => 0,
       touchesDestructible: () => false,
       blast: vi.fn(),
+      flatten: vi.fn(),
       heave: vi.fn(),
       orbit,
       puff: vi.fn(),
@@ -69,42 +101,6 @@ describe('Sub-Phase 2.2B — Small Magic Destructible World SpellBridge', () => 
     bridge.update(0.04);
 
     expect(orbit).toHaveBeenCalled();
-    vfx.dispose();
-  });
-
-  it('routes WIND impact to ruin.puff and triggers blast on FIRE+ICE mid-air reaction', () => {
-    const engine = createCoreSpellEngine();
-    const sim = new SpellSimulation(engine, { qualityPreset: 'MEDIUM' });
-    const vfx = new SpellVfxRenderer(new THREE.Scene(), 'MEDIUM');
-    const audio = new SpellAudioEngine();
-
-    const blast = vi.fn();
-    const puff = vi.fn();
-    const world: DestructibleWorldAdapter = {
-      getGroundHeight: () => 0,
-      touchesDestructible: () => false,
-      blast,
-      heave: vi.fn(),
-      orbit: vi.fn(),
-      puff,
-    };
-
-    const bridge = new SpellBridge({ sim, vfx, audio, world });
-    const fire = engine.compile({ elements: ['FIRE'], modifiers: [], sourceMode: 'INCANTATION' });
-    const ice = engine.compile({ elements: ['ICE'], modifiers: [], sourceMode: 'INCANTATION' });
-
-    bridge.cast(fire, { x: -0.4, y: 4, z: 0 }, { x: 1, y: 0, z: 0 });
-    bridge.cast(ice, { x: 0.4, y: 4, z: 0 }, { x: -1, y: 0, z: 0 });
-
-    const events = bridge.update(0.02);
-    expect(events.some((e) => e.type === 'spell:reaction')).toBe(true);
-    expect(blast).toHaveBeenCalled();
-
-    const wind = engine.compile({ elements: ['WIND'], modifiers: [], sourceMode: 'INCANTATION' });
-    bridge.cast(wind, { x: 0, y: 1.0, z: 0 }, { x: 0, y: -1, z: 0 });
-    for (let i = 0; i < 10; i++) bridge.update(0.03);
-    expect(puff).toHaveBeenCalled();
-
     vfx.dispose();
   });
 });

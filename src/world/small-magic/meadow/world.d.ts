@@ -4,7 +4,12 @@ import type { SmallMagicGraphics } from '../graphics.js';
 
 export interface SmallMagicMeadow {
   atlas?: THREE.Texture;
+  fov?: number;
+  far?: number;
+  start?: { x: number; z: number; yaw: number };
+  layers?: unknown[];
   ground?: (x: number, z: number) => number;
+  mark?: (x: number, z: number, radius: number, kind: number, strength: number) => void;
   update?: (dt: number, feet: THREE.Vector3, camera: THREE.Camera, speed: number) => void;
   [key: string]: unknown;
 }

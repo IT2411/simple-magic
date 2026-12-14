@@ -6,7 +6,10 @@ import type { QualityPreset, SpellBlueprint } from '../core/types';
 import { SpellVfxRenderer } from '../core/vfx/spell-vfx-renderer';
 import { createAir } from './small-magic/air.js';
 import { createFx } from './small-magic/fx.js';
-import { loadGraphics } from './small-magic/graphics.js';
+import {
+  setVegetationCounts,
+  type SmallMagicGraphics,
+} from './small-magic/graphics.js';
 import { createWorld, ground } from './small-magic/meadow/world.js';
 import { createRuin, type SmallMagicRuin } from './small-magic/ruin.js';
 import { createStaff, type SmallMagicStaff } from './small-magic/staff.js';
@@ -19,10 +22,29 @@ export interface MeadowHostCallbacks {
 }
 
 const EYE_HEIGHT = 1.66;
-const MOVE_SPEED = 7.5;
+const MOVE_SPEED = 7.8;
 const SPRINT_MULTIPLIER = 1.65;
 const JUMP_VELOCITY = 6.2;
 const GRAVITY = 18.0;
+
+/**
+ * Performance-tuned graphics presets so LOW & MEDIUM stay silky-smooth
+ * even on integrated GPUs and during heavy building destruction.
+ */
+const MEADOW_PRESETS: Record<QualityPreset, { gfx: SmallMagicGraphics; pixelRatioCap: number }> = {
+  LOW: {
+    gfx: { grass: 18, flowers: 15, shadows: 0, samples: 0, rays: false, bloom: false },
+    pixelRatioCap: 0.85,
+  },
+  MEDIUM: {
+    gfx: { grass: 36, flowers: 30, shadows: 0, samples: 0, rays: false, bloom: false },
+    pixelRatioCap: 1.0,
+  },
+  HIGH: {
+    gfx: { grass: 70, flowers: 65, shadows: 1024, samples: 2, rays: true, bloom: false },
+    pixelRatioCap: 1.25,
+  },
+};
 
 export class MeadowHost {
   private readonly container: HTMLElement;
@@ -43,7 +65,7 @@ export class MeadowHost {
   private readonly feet = new THREE.Vector3(0, 0, 18);
   private readonly vel = new THREE.Vector3();
   private yaw = 0;
-  private pitch = -0.05;
+  private pitch = -0.04;
   private grounded = true;
   private readonly keysDown = new Set<string>();
   private pointerLocked = false;
@@ -53,6 +75,7 @@ export class MeadowHost {
   private castKick = 0;
   private readonly launchOrigin = new THREE.Vector3();
   private readonly launchDir = new THREE.Vector3();
+  private readonly scratchUp = new THREE.Vector3(0, 1, 0);
 
   private rafId = 0;
   private lastFrameMs = 0;
@@ -75,13 +98,16 @@ export class MeadowHost {
     this.callbacks = callbacks;
     this.quality = initialQuality;
 
+    const preset = MEADOW_PRESETS[this.quality];
     this.renderer = new THREE.WebGLRenderer({
-      antialias: initialQuality === 'HIGH',
+      antialias: false,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, initialQuality === 'LOW' ? 1 : 1.5));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, preset.pixelRatioCap));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.shadowMap.enabled = initialQuality !== 'LOW';
+    this.renderer.shadowMap.enabled = preset.gfx.shadows > 0;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.autoClear = false;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -91,8 +117,8 @@ export class MeadowHost {
     this.camera = new THREE.PerspectiveCamera(
       68,
       window.innerWidth / Math.max(1, window.innerHeight),
-      0.08,
-      360
+      0.12,
+      1600
     );
 
     this.audio = new SpellAudioEngine();
@@ -121,8 +147,12 @@ export class MeadowHost {
 
   public setQualityPreset(preset: QualityPreset): void {
     this.quality = preset;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, preset === 'LOW' ? 1 : 1.5));
-    this.renderer.shadowMap.enabled = preset !== 'LOW';
+    const cfg = MEADOW_PRESETS[preset];
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, cfg.pixelRatioCap));
+    this.renderer.shadowMap.enabled = cfg.gfx.shadows > 0;
+    if (this.meadow?.layers) {
+      setVegetationCounts(this.meadow.layers, cfg.gfx);
+    }
     this.bridge?.setQualityPreset(preset);
   }
 
@@ -130,8 +160,14 @@ export class MeadowHost {
     const say = (msg: string): void => this.callbacks.onStatus?.(msg);
     const turn = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
+    // Check if the browser is using a software WebGL rasterizer (e.g., SwiftShader)
+    const gl = this.renderer.getContext();
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    const gpuName = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : '';
+    const isSoftwareGpu = /swiftshader|llvmpipe|softpipe|software|basic render/i.test(gpuName);
+
     say('Preparing sunlit meadow...');
-    const graphics = loadGraphics();
+    const presetCfg = MEADOW_PRESETS[this.quality];
     this.air = createAir();
     this.meadow = await createWorld({
       air: this.air,
@@ -139,8 +175,13 @@ export class MeadowHost {
       scene: this.scene,
       say,
       turn,
-      graphics,
+      graphics: presetCfg.gfx,
     });
+
+    // Apply Small Magic's real FOV & far clip plane so the painted blue sky dome renders!
+    if (this.meadow.fov) this.camera.fov = this.meadow.fov;
+    if (this.meadow.far) this.camera.far = this.meadow.far;
+    this.camera.updateProjectionMatrix();
 
     this.fx = createFx(this.air);
 
@@ -153,7 +194,7 @@ export class MeadowHost {
       say,
       turn,
     }).catch((err: unknown) => {
-      console.warn('Destructible hamlet physics unavailable (fallback to meadow terrain):', err);
+      console.warn('Destructible hamlet physics unavailable:', err);
       return null;
     });
 
@@ -165,21 +206,34 @@ export class MeadowHost {
       this.staff = null;
     }
 
-    // Place player on meadow ground looking toward the hamlet buildings
-    const startY = this.sampleGround(this.feet.x, this.feet.z);
-    this.feet.y = startY;
-    this.yaw = 0;
+    // Spawn at Small Magic's scenic meadow start overlooking the hamlet & grass fields
+    if (this.meadow.start) {
+      this.feet.set(
+        this.meadow.start.x,
+        this.sampleGround(this.meadow.start.x, this.meadow.start.z),
+        this.meadow.start.z
+      );
+      this.yaw = this.meadow.start.yaw;
+    } else {
+      this.feet.set(0, this.sampleGround(0, 18), 18);
+      this.yaw = 0;
+    }
     this.pitch = -0.04;
 
     const adapter: DestructibleWorldAdapter = {
       getGroundHeight: (x, z) => this.sampleGround(x, z),
       touchesDestructible: (p, r) => (this.ruin ? this.ruin.touches(p, r) : false),
       blast: (p, r, power) => this.ruin?.blast(p, r, power),
+      flatten: (p, r) => {
+        this.ruin?.flatten(p, r);
+      },
       heave: (x, z, r, power) => this.ruin?.heave(x, z, r, { power, up: 1.1 }),
-      orbit: (c, reach, r, dt) =>
-        this.ruin?.orbit(c, new THREE.Vector3(0, 1, 0), reach, r, 0, dt),
+      orbit: (c, reach, r, dt) => this.ruin?.orbit(c, this.scratchUp, reach, r, 0, dt),
       puff: (p, r, speed) => {
         this.ruin?.puff(p, 0, r, speed, r * 1.6);
+      },
+      markGround: (x, z, r, kind) => {
+        this.meadow?.mark?.(x, z, r, kind === 'SCORCH' ? 0 : 1, 1);
       },
       findNearestTarget: () => ({ x: 0, y: this.sampleGround(0, 0) + 3, z: 0 }),
     };
@@ -192,7 +246,11 @@ export class MeadowHost {
     });
 
     this.attachListeners();
-    say('Ready');
+    say(
+      isSoftwareGpu
+        ? `Ready (Software WebGL detected: ${gpuName} — switch to LOW quality for smoother FPS)`
+        : 'Ready'
+    );
 
     this.lastFrameMs = performance.now();
     this.rafId = requestAnimationFrame(this.loop);
@@ -208,7 +266,7 @@ export class MeadowHost {
     } else {
       this.launchOrigin
         .copy(this.camera.position)
-        .addScaledVector(this.launchDir, 1.15)
+        .addScaledVector(this.launchDir, 1.2)
         .add(new THREE.Vector3(0, -0.18, 0));
     }
 
@@ -238,6 +296,8 @@ export class MeadowHost {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('mousemove', this.onMouseMove);
+    window.removeEventListener('blur', this.clearHeldKeys);
+    document.removeEventListener('visibilitychange', this.clearHeldKeys);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
     this.vfx.dispose();
     this.audio.dispose();
@@ -258,8 +318,14 @@ export class MeadowHost {
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('mousemove', this.onMouseMove);
+    window.addEventListener('blur', this.clearHeldKeys);
+    document.addEventListener('visibilitychange', this.clearHeldKeys);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
   }
+
+  private readonly clearHeldKeys = (): void => {
+    this.keysDown.clear();
+  };
 
   private readonly onResize = (): void => {
     const w = window.innerWidth;
@@ -272,10 +338,14 @@ export class MeadowHost {
 
   private readonly onPointerLockChange = (): void => {
     this.pointerLocked = document.pointerLockElement === this.renderer.domElement;
+    if (!this.pointerLocked) {
+      this.keysDown.clear();
+    }
   };
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     if (this.inputBlocked) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     this.keysDown.add(e.code);
   };
 
@@ -290,7 +360,7 @@ export class MeadowHost {
     this.pitch = Math.max(-1.42, Math.min(1.42, this.pitch - e.movementY * sensitivity));
   };
 
-  private updateMovement(dt: number): void {
+  private updateMovement(dt: number): number {
     let moveForward = 0;
     let moveRight = 0;
 
@@ -315,7 +385,7 @@ export class MeadowHost {
     }
 
     const sprint = this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight');
-    const speed = MOVE_SPEED * (sprint ? SPRINT_MULTIPLIER : 1);
+    const speed = len > 0 ? MOVE_SPEED * (sprint ? SPRINT_MULTIPLIER : 1) : 0;
 
     this.feet.x += dirX * speed * dt;
     this.feet.z += dirZ * speed * dt;
@@ -341,24 +411,26 @@ export class MeadowHost {
     this.camera.rotation.order = 'YXZ';
     this.camera.rotation.y = this.yaw;
     this.camera.rotation.x = this.pitch;
+
+    return speed;
   }
 
   private readonly loop = (nowMs: number): void => {
     if (this.disposed) return;
     this.rafId = requestAnimationFrame(this.loop);
 
-    const dt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
+    const dt = Math.min(0.04, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
     this.lastFrameMs = nowMs;
 
     if (this.air) {
       this.air.uniforms.uNow.value += dt;
     }
 
-    this.updateMovement(dt);
+    const moveSpeed = this.updateMovement(dt);
+    this.meadow?.update?.(dt, this.feet, this.camera, moveSpeed);
 
-    const horizSpeed = Math.hypot(this.vel.x, this.vel.z);
-    this.meadow?.update?.(dt, this.feet, this.camera, horizSpeed);
-    this.ruin?.update(dt);
+    // Clamp physics substep to 1/60s so heavy debris bursts never cause FPS death spirals
+    this.ruin?.update(Math.min(dt, 1 / 60));
     this.fx?.update?.(dt);
 
     if (this.bridge) {
@@ -373,14 +445,12 @@ export class MeadowHost {
     this.castKick = Math.max(0, this.castKick - dt * 3.5);
     this.staff?.cast?.(this.previewColor, 1.0 + this.castKick * 0.8, 0, this.castKick, dt, 0);
 
-    this.renderer.autoClear = true;
+    this.renderer.clear();
     this.renderer.render(this.scene, this.camera);
 
     if (this.staff?.scene && this.staff.camera) {
-      this.renderer.autoClear = false;
       this.renderer.clearDepth();
       this.renderer.render(this.staff.scene, this.staff.camera);
-      this.renderer.autoClear = true;
     } else if (this.staff?.render) {
       this.staff.render(this.renderer);
     }
